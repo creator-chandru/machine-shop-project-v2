@@ -95,6 +95,24 @@ const httpError = (status, message) => {
   return err;
 };
 
+// Extract target PE username regardless of route param name
+const extractPeTarget = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+  const raw =
+    req.params?.name ||
+    req.params?.username ||
+    req.params?.peName ||
+    req.params?.peUsername ||
+    req.params?.pe ||
+    req.query?.username ||
+    req.query?.name ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    '';
+  return String(raw).trim();
+};
+
 // ============================================================
 // DYNAMIC QF RESOLVER (Timezone-safe & robust fallback)
 // ============================================================
@@ -483,11 +501,15 @@ const saveDailyProductionIdleTime = async (req, res) => {
 // ============================================================
 const getPendingPEIdleTimeData = async (req, res) => {
   try {
-    const { name } = req.params;
+    const peName = extractPeTarget(req);
     const shopId = validShopId(req.query.shopId);
 
+    if (!peName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input('peName', sql.NVarChar(100), String(name || '').trim());
+    request.input('peName', sql.NVarChar(100), peName);
 
     let shopFilter = '';
     if (shopId) {
@@ -510,9 +532,9 @@ const getPendingPEIdleTimeData = async (req, res) => {
         'Pending' AS status
       FROM ${TABLE}
       WHERE (
-          (LOWER(assignedPe_Shift1) = LOWER(@peName) AND (SignPE_Shift1 IS NULL OR SignPE_Shift1 = '' OR SignPE_Shift1 LIKE 'Pending%'))
-       OR (LOWER(assignedPe_Shift2) = LOWER(@peName) AND (SignPE_Shift2 IS NULL OR SignPE_Shift2 = '' OR SignPE_Shift2 LIKE 'Pending%'))
-       OR (LOWER(assignedPe_Shift3) = LOWER(@peName) AND (SignPE_Shift3 IS NULL OR SignPE_Shift3 = '' OR SignPE_Shift3 LIKE 'Pending%'))
+          (assignedPe_Shift1 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift1)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift1))) = LOWER(@peName) AND (SignPE_Shift1 IS NULL OR LTRIM(RTRIM(SignPE_Shift1)) = '' OR SignPE_Shift1 LIKE 'Pending%'))
+       OR (assignedPe_Shift2 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift2)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift2))) = LOWER(@peName) AND (SignPE_Shift2 IS NULL OR LTRIM(RTRIM(SignPE_Shift2)) = '' OR SignPE_Shift2 LIKE 'Pending%'))
+       OR (assignedPe_Shift3 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift3)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift3))) = LOWER(@peName) AND (SignPE_Shift3 IS NULL OR LTRIM(RTRIM(SignPE_Shift3)) = '' OR SignPE_Shift3 LIKE 'Pending%'))
       )
       ${shopFilter}
       ORDER BY ReportDate DESC, Id DESC
@@ -532,6 +554,7 @@ const signPEApproval = async (req, res) => {
   try {
     const { lineCode, date, machineShop, signature, peUsername } = req.body;
     const signVal = String(signature || peUsername || '').trim();
+    const peIdentity = String(peUsername || signature || '').trim();
 
     if (!date || !lineCode || !signVal) {
       return res.status(400).json({ error: 'lineCode, date and signature are required' });
@@ -540,7 +563,7 @@ const signPEApproval = async (req, res) => {
     const request = new sql.Request();
     request.input('checkDate', sql.NVarChar(50), cleanDateStr(date));
     request.input('lineCode', sql.NVarChar(50), lineCode);
-    request.input('signature', sql.NVarChar(100), signVal);
+    request.input('peIdentity', sql.NVarChar(100), peIdentity);
     request.input('approvedStr', sql.NVarChar(100), `Approved (${signVal})`);
 
     let shopFilter = '';
@@ -553,9 +576,9 @@ const signPEApproval = async (req, res) => {
     const result = await request.query(`
       UPDATE ${TABLE}
       SET 
-        SignPE_Shift1 = CASE WHEN LOWER(assignedPe_Shift1) = LOWER(@signature) AND (SignPE_Shift1 IS NULL OR SignPE_Shift1 = '' OR SignPE_Shift1 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift1 END,
-        SignPE_Shift2 = CASE WHEN LOWER(assignedPe_Shift2) = LOWER(@signature) AND (SignPE_Shift2 IS NULL OR SignPE_Shift2 = '' OR SignPE_Shift2 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift2 END,
-        SignPE_Shift3 = CASE WHEN LOWER(assignedPe_Shift3) = LOWER(@signature) AND (SignPE_Shift3 IS NULL OR SignPE_Shift3 = '' OR SignPE_Shift3 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift3 END
+        SignPE_Shift1 = CASE WHEN assignedPe_Shift1 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift1)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift1))) = LOWER(@peIdentity) AND (SignPE_Shift1 IS NULL OR LTRIM(RTRIM(SignPE_Shift1)) = '' OR SignPE_Shift1 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift1 END,
+        SignPE_Shift2 = CASE WHEN assignedPe_Shift2 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift2)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift2))) = LOWER(@peIdentity) AND (SignPE_Shift2 IS NULL OR LTRIM(RTRIM(SignPE_Shift2)) = '' OR SignPE_Shift2 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift2 END,
+        SignPE_Shift3 = CASE WHEN assignedPe_Shift3 IS NOT NULL AND LTRIM(RTRIM(assignedPe_Shift3)) <> '' AND LOWER(LTRIM(RTRIM(assignedPe_Shift3))) = LOWER(@peIdentity) AND (SignPE_Shift3 IS NULL OR LTRIM(RTRIM(SignPE_Shift3)) = '' OR SignPE_Shift3 LIKE 'Pending%') THEN @approvedStr ELSE SignPE_Shift3 END
       WHERE ReportDate = CONVERT(date, @checkDate)
         AND LineCode = @lineCode
         ${shopFilter}
@@ -581,7 +604,7 @@ const signPEApproval = async (req, res) => {
 const generateIdleTimeReport = async (req, res) => {
   try {
     const { shopId, fromDate, toDate, lineCode, date } = req.query;
-    
+
     // Allow EITHER date OR (fromDate + toDate)
     const queryFrom = fromDate || date;
     const queryTo = toDate || date;
@@ -879,7 +902,7 @@ const generateIdleTimeReport = async (req, res) => {
       doc.rect(startX, curY, totalWidth, 20).stroke();
       doc.fillColor('black').font('Helvetica-Bold').fontSize(6.5)
         .text('Notes: 1. Tool change losses above 20 mins only. 2. Verify and record parameters during set-up change.', startX + 4, curY + 6);
-      
+
       curY += 20;
       doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#374151')
         .text(currentPageQfValue, startX, curY + 4, { align: 'left' });
@@ -990,7 +1013,7 @@ const generateIdleTimeDayReport = async (req, res) => {
       autoPageBreak: false
     });
 
-    const filename = lineCode 
+    const filename = lineCode
       ? `Daily_Production_Idle_Time_${lineCode}_${cleanDate}.pdf`
       : `Daily_Production_Idle_Time_${cleanDate}.pdf`;
 
@@ -1210,7 +1233,7 @@ const generateIdleTimeDayReport = async (req, res) => {
     doc.rect(startX, curY, totalWidth, 20).stroke();
     doc.fillColor('black').font('Helvetica-Bold').fontSize(6.5)
       .text('Notes: 1. Tool change losses above 20 mins only. 2. Verify and record parameters during set-up change.', startX + 4, curY + 6);
-    
+
     curY += 20;
     doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#374151')
       .text(currentPageQfValue, startX, curY + 4, { align: 'left' });

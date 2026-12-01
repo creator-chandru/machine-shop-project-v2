@@ -10,6 +10,25 @@ const sanitizeTime = (timeStr) => {
   return timeStr.trim();
 };
 
+// Extract target username from route params, query, or authenticated user
+const extractTargetUser = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+  const rawUser =
+    req.params?.username ||
+    req.params?.qcUsername ||
+    req.params?.peUsername ||
+    req.params?.hofUsername ||
+    req.params?.qc ||
+    req.params?.pe ||
+    req.params?.hof ||
+    req.query?.username ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    '';
+  return String(rawUser).trim();
+};
+
 const generatePartTraceability = async (transaction, lineCode, checkDate, shift) => {
   if (!lineCode || !checkDate || !shift) return '';
 
@@ -73,7 +92,7 @@ const getPartTraceability = async (req, res) => {
     await transaction.commit();
     return res.status(200).json({ partTraceability: partTraceability || '' });
   } catch (err) {
-    try { await transaction.rollback(); } catch (e) {}
+    try { await transaction.rollback(); } catch (e) { }
     return res.status(500).json({ error: 'Failed to generate Part Traceability' });
   }
 };
@@ -197,9 +216,9 @@ const saveDailyProductionReport = async (req, res) => {
     const reportDate = header?.date ? String(header.date).split('T')[0] : null;
     const shift = header?.shift || 'I';
     const shiftInchargeName = header?.shiftInchargeName || '';
-    const assignedQc = header?.assignedQc || '';
-    const assignedPe = header?.assignedPe || '';
-    const assignedHof = header?.assignedHof || '';
+    const assignedQc = (header?.assignedQc || '').trim();
+    const assignedPe = (header?.assignedPe || '').trim();
+    const assignedHof = (header?.assignedHof || '').trim();
 
     let partTraceabilityMachining = header?.partTraceabilityMachining || '';
     if (!partTraceabilityMachining.trim()) {
@@ -265,13 +284,15 @@ const saveDailyProductionReport = async (req, res) => {
             MachineNo, MachineName, PartNameNo, OperationDescription, OperatorName, 
             Produced, Accepted, HoldNonConformance, ReasonForHold_Casting, ReasonForHold_CastingQty, 
             ReasonForHold_Machining, ReasonForHold_MachiningQty, McStopTimeReason, TimeFrom, TimeTo,
-            Sign_SupervisorProduction, Sign_SupervisorQuality, Sign_ProductionEngineer, Sign_HOFProduction
+            Sign_SupervisorProduction, Sign_SupervisorQuality, Sign_ProductionEngineer, Sign_HOFProduction,
+            assignedQc, assignedPe, assignedHof
           ) VALUES (
             @MachineShop, @lineCode, @PartTraceabilityMachining, @ReportDate, @Shift, @ShiftInchargeName, 
             @MachineNo, @MachineName, @PartNameNo, @OperationDescription, @OperatorName, 
             @Produced, @Accepted, @HoldNonConformance, @ReasonForHold_Casting, @ReasonForHold_CastingQty, 
             @ReasonForHold_Machining, @ReasonForHold_MachiningQty, @McStopTimeReason, @TimeFrom, @TimeTo,
-            @Sign_SupervisorProduction, @Sign_SupervisorQuality, @Sign_ProductionEngineer, @Sign_HOFProduction
+            @Sign_SupervisorProduction, @Sign_SupervisorQuality, @Sign_ProductionEngineer, @Sign_HOFProduction,
+            @assignedQc, @assignedPe, @assignedHof
           )
         `);
     }
@@ -280,7 +301,7 @@ const saveDailyProductionReport = async (req, res) => {
     res.status(201).json({ message: 'Daily Production Report saved successfully' });
   } catch (err) {
     if (transaction) {
-      try { await transaction.rollback(); } catch (e) {}
+      try { await transaction.rollback(); } catch (e) { }
     }
     res.status(500).json({ error: 'Failed to save Daily Production Report' });
   }
@@ -289,16 +310,25 @@ const saveDailyProductionReport = async (req, res) => {
 const getQcReports = async (req, res) => {
   try {
     const shopId = req.query.shopId;
+    const targetUser = extractTargetUser(req);
     const request = new sql.Request();
+
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
     }
+
+    let userFilter = '';
+    if (targetUser && targetUser.toLowerCase() !== 'all') {
+      request.input('assignedQc', sql.NVarChar(100), targetUser);
+      userFilter = ` AND (assignedQc IS NULL OR LTRIM(RTRIM(assignedQc)) = '' OR LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@assignedQc))`;
+    }
+
     const result = await request.query(`
-      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, 'Pending' AS status
+      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, MAX(assignedQc) AS assignedQc, 'Pending' AS status
       FROM DailyProductionReport
-      WHERE (Sign_SupervisorQuality IS NULL OR Sign_SupervisorQuality = '' OR Sign_SupervisorQuality = 'Pending')${shopFilter}
+      WHERE (Sign_SupervisorQuality IS NULL OR Sign_SupervisorQuality = '' OR Sign_SupervisorQuality = 'Pending')${shopFilter}${userFilter}
       GROUP BY MachineShop, lineCode, ReportDate, Shift
       ORDER BY ReportDate DESC, MIN(Id) DESC
     `);
@@ -311,16 +341,25 @@ const getQcReports = async (req, res) => {
 const getPeReports = async (req, res) => {
   try {
     const shopId = req.query.shopId;
+    const targetUser = extractTargetUser(req);
     const request = new sql.Request();
+
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
     }
+
+    let userFilter = '';
+    if (targetUser && targetUser.toLowerCase() !== 'all') {
+      request.input('assignedPe', sql.NVarChar(100), targetUser);
+      userFilter = ` AND (assignedPe IS NULL OR LTRIM(RTRIM(assignedPe)) = '' OR LOWER(LTRIM(RTRIM(assignedPe))) = LOWER(@assignedPe))`;
+    }
+
     const result = await request.query(`
-      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, 'Pending' AS status
+      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, MAX(assignedPe) AS assignedPe, 'Pending' AS status
       FROM DailyProductionReport
-      WHERE (Sign_ProductionEngineer IS NULL OR Sign_ProductionEngineer = '' OR Sign_ProductionEngineer = 'Pending')${shopFilter}
+      WHERE (Sign_ProductionEngineer IS NULL OR Sign_ProductionEngineer = '' OR Sign_ProductionEngineer = 'Pending')${shopFilter}${userFilter}
       GROUP BY MachineShop, lineCode, ReportDate, Shift
       ORDER BY ReportDate DESC, MIN(Id) DESC
     `);
@@ -333,16 +372,25 @@ const getPeReports = async (req, res) => {
 const getHofReports = async (req, res) => {
   try {
     const shopId = req.query.shopId;
+    const targetUser = extractTargetUser(req);
     const request = new sql.Request();
+
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
     }
+
+    let userFilter = '';
+    if (targetUser && targetUser.toLowerCase() !== 'all') {
+      request.input('assignedHof', sql.NVarChar(100), targetUser);
+      userFilter = ` AND (assignedHof IS NULL OR LTRIM(RTRIM(assignedHof)) = '' OR LOWER(LTRIM(RTRIM(assignedHof))) = LOWER(@assignedHof))`;
+    }
+
     const result = await request.query(`
-      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, 'Pending' AS status
+      SELECT MIN(Id) AS id, MachineShop AS machineShop, lineCode, MAX(PartNameNo) AS partName, FORMAT(ReportDate, 'yyyy-MM-dd') AS reportDate, Shift AS shift, MAX(ShiftInchargeName) AS shiftInchargeName, MAX(Sign_SupervisorQuality) AS verifiedByQcSignature, MAX(Sign_ProductionEngineer) AS peSignature, MAX(Sign_HOFProduction) AS hofSignature, MAX(assignedHof) AS hofUsername, 'Pending' AS status
       FROM DailyProductionReport
-      WHERE (Sign_HOFProduction IS NULL OR Sign_HOFProduction = '' OR Sign_HOFProduction = 'Pending')${shopFilter}
+      WHERE (Sign_HOFProduction IS NULL OR Sign_HOFProduction = '' OR Sign_HOFProduction = 'Pending')${shopFilter}${userFilter}
       GROUP BY MachineShop, lineCode, ReportDate, Shift
       ORDER BY ReportDate DESC, MIN(Id) DESC
     `);
@@ -419,7 +467,7 @@ const getDailyProductionRecords = async (req, res) => {
   const { machineShop, lineCode, date, shift, machineNo } = req.query;
   try {
     let query = `
-      SELECT Id, MachineShop, lineCode, PartTraceabilityMachining, FORMAT(ReportDate, 'yyyy-MM-dd') AS ReportDate, Shift, ShiftInchargeName, MachineNo, MachineName, PartNameNo, OperationDescription, OperatorName, Produced, Accepted, HoldNonConformance, ReasonForHold_Casting, ReasonForHold_CastingQty, ReasonForHold_Machining, ReasonForHold_MachiningQty, McStopTimeReason, CONVERT(VARCHAR(5), TimeFrom, 108) AS TimeFrom, CONVERT(VARCHAR(5), TimeTo, 108) AS TimeTo, Sign_SupervisorProduction, Sign_SupervisorQuality, Sign_ProductionEngineer, Sign_HOFProduction
+      SELECT Id, MachineShop, lineCode, PartTraceabilityMachining, FORMAT(ReportDate, 'yyyy-MM-dd') AS ReportDate, Shift, ShiftInchargeName, MachineNo, MachineName, PartNameNo, OperationDescription, OperatorName, Produced, Accepted, HoldNonConformance, ReasonForHold_Casting, ReasonForHold_CastingQty, ReasonForHold_Machining, ReasonForHold_MachiningQty, McStopTimeReason, CONVERT(VARCHAR(5), TimeFrom, 108) AS TimeFrom, CONVERT(VARCHAR(5), TimeTo, 108) AS TimeTo, Sign_SupervisorProduction, Sign_SupervisorQuality, Sign_ProductionEngineer, Sign_HOFProduction, assignedQc, assignedPe, assignedHof
       FROM DailyProductionReport WHERE 1=1
     `;
     const request = new sql.Request();
@@ -465,6 +513,9 @@ const getDailyProductionRecords = async (req, res) => {
         shift: first.Shift || "I",
         shiftInchargeName: first.ShiftInchargeName || "",
         partTraceabilityMachining: first.PartTraceabilityMachining || "",
+        assignedQc: first.assignedQc || "",
+        assignedPe: first.assignedPe || "",
+        assignedHof: first.assignedHof || "",
       },
       rows: structuredRows,
       signatures: {
@@ -565,7 +616,7 @@ const generateReport = async (req, res) => {
 
     const groups = Array.from(groupedMap.values());
     const doc = new PDFDocument({ margin: 20, size: "A4", layout: "landscape", bufferPages: true, autoPageBreak: false });
-    
+
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename=Daily_Production_Report.pdf`);
     doc.pipe(res);
@@ -1071,7 +1122,7 @@ module.exports = {
   signPeApproval,
   signHofApproval,
   generateReport,
-  generateDailyProductionDayReport, 
+  generateDailyProductionDayReport,
   getPartTraceability,
   getIncharges,
   getPeIncharges,

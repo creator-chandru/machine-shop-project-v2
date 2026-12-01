@@ -13,6 +13,7 @@ import MachineShopDashboard from "./pages/MachineShopDashboard";
 import FormPlaceholder from "./pages/FormPlaceholder";
 import QC from "./pages/qc";
 import HofInspection from "./pages/HofInspection.jsx";// <-- Import new dashboard
+import Admin from "./pages/Admin";
 
 function App() {
   return (
@@ -170,6 +171,15 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["gm"]}>
                 <GM />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/admin/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["admin"]}>
+                <Admin />
               </ProtectedRoute>
             }
           />

@@ -14,7 +14,7 @@ import FormPlaceholder from "./pages/FormPlaceholder";
 import QC from "./pages/qc";
 import HofInspection from "./pages/HofInspection.jsx";// <-- Import new dashboard
 import Admin from "./pages/Admin";
-
+import ShiftManager from "./pages/ShiftManager.jsx";
 function App() {
   return (
     <BrowserRouter>
@@ -38,7 +38,8 @@ function App() {
                   "qc",
                   "QC",
                   "qualitycontroller",
-                  "hofinspection" // <-- Added new role here
+                  "hofinspection",
+                  "shiftmanager"
                 ]}
               >
                 <MachineShopDashboard />
@@ -100,7 +101,8 @@ function App() {
                   "gm",
                   "admin",
                   "qc",
-                  "QC"
+                  "QC",
+                  "shiftmanager"
                 ]}
               >
                 <Operator />
@@ -121,7 +123,8 @@ function App() {
                   "gm",
                   "admin",
                   "qc",
-                  "QC"
+                  "QC",
+                  "shiftmanager"
                 ]}
               >
                 <FormPlaceholder />
@@ -183,6 +186,11 @@ function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/shiftmanager/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["shiftmanager"]}><ShiftManager /></ProtectedRoute>
+            } />
 
           <Route
             path="/unauthorized"

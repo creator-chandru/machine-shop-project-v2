@@ -3,6 +3,24 @@ const PDFDocument = require('pdfkit');
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+  const raw =
+    req.params?.name ||
+    req.params?.username ||
+    req.params?.peName ||
+    req.params?.peUsername ||
+    req.params?.pe ||
+    req.query?.username ||
+    req.query?.name ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    '';
+  return String(raw).trim();
+};
+
 // ============================================================
 // 1. SAVE / SUBMIT BREAKDOWN INTIMATION REPORT
 // ============================================================
@@ -66,12 +84,12 @@ const saveBreakdownIntimationReport = async (req, res) => {
 
       .input('workCompletedDate', sql.Date, workCompletedDate)
       .input('workCompletedTime', sql.NVarChar(50), workCompleted?.time || '')
-      .input('assignedPeWork', sql.NVarChar(100), workCompleted?.assignedPe || '')
+      .input('assignedPeWork', sql.NVarChar(100), String(workCompleted?.assignedPe || '').trim())
       .input('workCompletedSignature', sql.NVarChar(200), peWorkSig)
 
       .input('performanceReportDate', sql.Date, perfDate)
       .input('performanceReportTime', sql.NVarChar(50), performanceReport?.time || '')
-      .input('assignedPePerformance', sql.NVarChar(100), performanceReport?.assignedPe || '')
+      .input('assignedPePerformance', sql.NVarChar(100), String(performanceReport?.assignedPe || '').trim())
       .input('performanceReportSignature', sql.NVarChar(200), pePerfSig)
 
       .input('timeLossDetailsOt', sql.NVarChar(sql.MAX), timeLoss?.detailsOfOt || '')
@@ -172,15 +190,54 @@ const getBreakdownIntimationReports = async (req, res) => {
 // ============================================================
 const getPePendingBreakdownReports = async (req, res) => {
   try {
-    const { name } = req.params;
+    const peName = extractTargetUser(req);
     const { shopId } = req.query;
+
+    if (!peName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input('peName', sql.NVarChar(100), String(name || '').trim());
 
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.Int, parseInt(shopId, 10));
       shopFilter = ' AND machineShop = @machineShop';
+    }
+
+    let pendingFilter = '';
+    if (peName.toLowerCase() === 'all') {
+      pendingFilter = `
+        (workCompletedSignature IS NULL OR LTRIM(RTRIM(workCompletedSignature)) = '' OR workCompletedSignature = 'Pending'
+         OR performanceReportSignature IS NULL OR LTRIM(RTRIM(performanceReportSignature)) = '' OR performanceReportSignature = 'Pending')
+      `;
+    } else {
+      request.input('peName', sql.NVarChar(100), peName);
+      pendingFilter = `
+        (
+          (
+            (workCompletedSignature IS NULL OR LTRIM(RTRIM(workCompletedSignature)) = '' OR workCompletedSignature = 'Pending')
+            AND (
+              (assignedPeWork IS NOT NULL AND LTRIM(RTRIM(assignedPeWork)) <> '' AND LOWER(LTRIM(RTRIM(assignedPeWork))) = LOWER(@peName))
+              OR (
+                (assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '')
+                AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')
+              )
+            )
+          )
+          OR
+          (
+            (performanceReportSignature IS NULL OR LTRIM(RTRIM(performanceReportSignature)) = '' OR performanceReportSignature = 'Pending')
+            AND (
+              (assignedPePerformance IS NOT NULL AND LTRIM(RTRIM(assignedPePerformance)) <> '' AND LOWER(LTRIM(RTRIM(assignedPePerformance))) = LOWER(@peName))
+              OR (
+                (assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '')
+                AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')
+              )
+            )
+          )
+        )
+      `;
     }
 
     const result = await request.query(`
@@ -199,9 +256,7 @@ const getPePendingBreakdownReports = async (req, res) => {
         performanceReportSignature,
         status
       FROM BreakdownIntimationReport
-      WHERE (workCompletedSignature IS NULL OR workCompletedSignature = '' OR workCompletedSignature = 'Pending'
-             OR performanceReportSignature IS NULL OR performanceReportSignature = '' OR performanceReportSignature = 'Pending')
-        AND (assignedPeWork = @peName OR assignedPePerformance = @peName OR @peName = '')
+      WHERE ${pendingFilter}
         ${shopFilter}
       ORDER BY reportDate DESC, id DESC
     `);
@@ -219,32 +274,85 @@ const getPePendingBreakdownReports = async (req, res) => {
 const signPeBreakdownReport = async (req, res) => {
   try {
     const { id, lineCode, date, signature, peUsername } = req.body;
-    const signVal = signature || peUsername || 'Approved';
+    const signVal = String(signature || peUsername || 'Approved').trim();
+    const peIdentity = String(peUsername || signature || '').trim();
+
+    if (!id && (!lineCode || !date)) {
+      return res.status(400).json({ message: 'id or (lineCode and date) are required' });
+    }
 
     const request = new sql.Request();
     request.input('signature', sql.NVarChar(200), signVal);
+    request.input('peIdentity', sql.NVarChar(100), peIdentity);
 
-    let query = `
-      UPDATE BreakdownIntimationReport
-      SET 
-        workCompletedSignature = @signature,
-        performanceReportSignature = @signature,
-        status = 'Completed'
-      WHERE 1=1
-    `;
-
+    let whereFilter = '';
     if (id) {
       request.input('id', sql.Int, id);
-      query += ` AND id = @id`;
+      whereFilter = ` AND id = @id`;
     } else if (lineCode && date) {
       request.input('lineCode', sql.NVarChar(100), lineCode);
       request.input('reportDate', sql.Date, String(date).split('T')[0]);
-      query += ` AND lineCode = @lineCode AND reportDate = @reportDate`;
+      whereFilter = ` AND lineCode = @lineCode AND reportDate = @reportDate`;
     }
+
+    const query = `
+      UPDATE BreakdownIntimationReport
+      SET 
+        workCompletedSignature = CASE
+          WHEN (workCompletedSignature IS NULL OR LTRIM(RTRIM(workCompletedSignature)) = '' OR workCompletedSignature = 'Pending')
+           AND (
+             (assignedPeWork IS NOT NULL AND LTRIM(RTRIM(assignedPeWork)) <> '' AND LOWER(LTRIM(RTRIM(assignedPeWork))) = LOWER(@peIdentity))
+             OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = ''))
+           )
+          THEN @signature
+          ELSE workCompletedSignature
+        END,
+        performanceReportSignature = CASE
+          WHEN (performanceReportSignature IS NULL OR LTRIM(RTRIM(performanceReportSignature)) = '' OR performanceReportSignature = 'Pending')
+           AND (
+             (assignedPePerformance IS NOT NULL AND LTRIM(RTRIM(assignedPePerformance)) <> '' AND LOWER(LTRIM(RTRIM(assignedPePerformance))) = LOWER(@peIdentity))
+             OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = ''))
+           )
+          THEN @signature
+          ELSE performanceReportSignature
+        END,
+        status = CASE
+          WHEN (
+            (CASE
+              WHEN (workCompletedSignature IS NULL OR LTRIM(RTRIM(workCompletedSignature)) = '' OR workCompletedSignature = 'Pending')
+               AND ((assignedPeWork IS NOT NULL AND LTRIM(RTRIM(assignedPeWork)) <> '' AND LOWER(LTRIM(RTRIM(assignedPeWork))) = LOWER(@peIdentity))
+                    OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')))
+              THEN @signature ELSE workCompletedSignature END) NOT IN ('', 'Pending')
+            AND
+            (CASE
+              WHEN (performanceReportSignature IS NULL OR LTRIM(RTRIM(performanceReportSignature)) = '' OR performanceReportSignature = 'Pending')
+               AND ((assignedPePerformance IS NOT NULL AND LTRIM(RTRIM(assignedPePerformance)) <> '' AND LOWER(LTRIM(RTRIM(assignedPePerformance))) = LOWER(@peIdentity))
+                    OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')))
+              THEN @signature ELSE performanceReportSignature END) NOT IN ('', 'Pending')
+          )
+          THEN 'Completed'
+          ELSE status
+        END
+      WHERE 1=1
+        AND (
+          (
+            (workCompletedSignature IS NULL OR LTRIM(RTRIM(workCompletedSignature)) = '' OR workCompletedSignature = 'Pending')
+            AND ((assignedPeWork IS NOT NULL AND LTRIM(RTRIM(assignedPeWork)) <> '' AND LOWER(LTRIM(RTRIM(assignedPeWork))) = LOWER(@peIdentity))
+                 OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')))
+          )
+          OR
+          (
+            (performanceReportSignature IS NULL OR LTRIM(RTRIM(performanceReportSignature)) = '' OR performanceReportSignature = 'Pending')
+            AND ((assignedPePerformance IS NOT NULL AND LTRIM(RTRIM(assignedPePerformance)) <> '' AND LOWER(LTRIM(RTRIM(assignedPePerformance))) = LOWER(@peIdentity))
+                 OR ((assignedPeWork IS NULL OR LTRIM(RTRIM(assignedPeWork)) = '') AND (assignedPePerformance IS NULL OR LTRIM(RTRIM(assignedPePerformance)) = '')))
+          )
+        )
+        ${whereFilter}
+    `;
 
     const result = await request.query(query);
     if (!result.rowsAffected[0]) {
-      return res.status(404).json({ message: 'No pending record found to approve' });
+      return res.status(404).json({ message: 'No pending record found for your assignment' });
     }
 
     return res.status(200).json({ success: true, message: 'Breakdown Report approved by PE successfully!' });
@@ -652,6 +760,7 @@ const generateBreakdownPdfReport = async (req, res) => {
     }
   }
 };
+
 module.exports = {
   saveBreakdownIntimationReport,
   getBreakdownIntimationReports,

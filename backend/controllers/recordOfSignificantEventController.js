@@ -17,6 +17,19 @@ const sanitizePdfText = (val) => {
         .replace(/◎/g, '(O)');
 };
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const raw =
+        req.params?.username ||
+        req.params?.name ||
+        req.query?.username ||
+        req.query?.name ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // POST: Save Record of Significant Event
 const saveSignificantEvent = async (req, res) => {
     const { header, traceability, rows, signatures } = req.body;
@@ -32,6 +45,10 @@ const saveSignificantEvent = async (req, res) => {
 
         const cleanDate = String(header.date).split('T')[0];
         const targetShift = header.shift || 'I';
+
+        const peUser = String(signatures?.prodnIncharge || '').trim();
+        const qcUser = String(signatures?.qcIncharge || '').trim();
+        const hofUser = String(signatures?.prodnHofSign || '').trim();
 
         // Clear existing draft entries for this lineCode + mcNo + date + shift combination
         const delReq = transaction.request();
@@ -88,9 +105,9 @@ const saveSignificantEvent = async (req, res) => {
                 .input('machiningAfterPart1', sql.NVarChar, traceability?.machining?.after?.part1 || '')
                 .input('machiningAfterPart2', sql.NVarChar, traceability?.machining?.after?.part2 || '')
                 .input('machiningAfterPart3', sql.NVarChar, traceability?.machining?.after?.part3 || '')
-                .input('prodnIncharge', sql.NVarChar, signatures?.prodnIncharge ? `Pending [${signatures.prodnIncharge}]` : '')
-                .input('qcIncharge', sql.NVarChar, signatures?.qcIncharge ? `Pending [${signatures.qcIncharge}]` : '')
-                .input('prodnHofSign', sql.NVarChar, signatures?.prodnHofSign ? `Pending [${signatures.prodnHofSign}]` : '')
+                .input('prodnIncharge', sql.NVarChar, peUser ? `Pending [${peUser}]` : '')
+                .input('qcIncharge', sql.NVarChar, qcUser ? `Pending [${qcUser}]` : '')
+                .input('prodnHofSign', sql.NVarChar, hofUser ? `Pending [${hofUser}]` : '')
                 .query(`
                     INSERT INTO SignificantEventRecord
                     (
@@ -191,10 +208,8 @@ const getMachineShopUsers = async (req, res) => {
 // Fetch Pending Approvals
 const getPendingSignificantEvents = async (req, res) => {
     try {
-        const { role, username } = req.params;
-        const pendingString = `Pending [${username.trim()}]`;
-        const request = new sql.Request();
-        request.input('pendingUser', sql.NVarChar(255), pendingString);
+        const { role } = req.params;
+        const targetUser = extractTargetUser(req);
 
         let columnToFilter = '';
         if (role === 'pe') columnToFilter = 'prodnIncharge';
@@ -202,11 +217,25 @@ const getPendingSignificantEvents = async (req, res) => {
         else if (role === 'hof') columnToFilter = 'prodnHofSign';
         else return res.status(400).json({ error: 'Invalid role' });
 
+        if (!targetUser) {
+            return res.status(200).json([]);
+        }
+
+        const request = new sql.Request();
+        let userFilter = '';
+        if (targetUser.toLowerCase() === 'all') {
+            userFilter = `${columnToFilter} LIKE 'Pending [%]'`;
+        } else {
+            const pendingString = `Pending [${targetUser}]`;
+            request.input('pendingUser', sql.NVarChar(255), pendingString);
+            userFilter = `LOWER(LTRIM(RTRIM(${columnToFilter}))) = LOWER(@pendingUser)`;
+        }
+
         const query = `
             SELECT 
                 partName, lineCode, event, CONVERT(varchar, recordDate, 23) as recordDate, shift
             FROM SignificantEventRecord
-            WHERE ${columnToFilter} = @pendingUser
+            WHERE ${userFilter}
             GROUP BY partName, lineCode, event, recordDate, shift
             ORDER BY recordDate DESC
         `;
@@ -222,27 +251,33 @@ const getPendingSignificantEvents = async (req, res) => {
 const signSignificantEvent = async (req, res) => {
     try {
         const { role, username, partName, lineCode, recordDate, event, shift } = req.body;
-        const request = new sql.Request();
-        
-        request.input('partName', sql.NVarChar, partName);
-        request.input('lineCode', sql.NVarChar, lineCode);
-        request.input('recordDate', sql.Date, recordDate);
-        request.input('event', sql.NVarChar, event);
-        request.input('shift', sql.NVarChar, shift);
-        request.input('approvedStr', sql.NVarChar(255), `Approved (${username})`);
-        request.input('pendingStr', sql.NVarChar(255), `Pending [${username}]`);
+        const cleanUser = String(username || '').trim();
 
         let columnToUpdate = '';
         if (role === 'pe') columnToUpdate = 'prodnIncharge';
         else if (role === 'qc') columnToUpdate = 'qcIncharge';
         else if (role === 'hof') columnToUpdate = 'prodnHofSign';
+        else return res.status(400).json({ error: 'Invalid role' });
+
+        if (!cleanUser) {
+            return res.status(400).json({ error: 'Username is required' });
+        }
+
+        const request = new sql.Request();
+        request.input('partName', sql.NVarChar, partName);
+        request.input('lineCode', sql.NVarChar, lineCode);
+        request.input('recordDate', sql.Date, recordDate);
+        request.input('event', sql.NVarChar, event);
+        request.input('shift', sql.NVarChar, shift);
+        request.input('approvedStr', sql.NVarChar(255), `Approved (${cleanUser})`);
+        request.input('pendingStr', sql.NVarChar(255), `Pending [${cleanUser}]`);
 
         await request.query(`
             UPDATE SignificantEventRecord 
             SET ${columnToUpdate} = @approvedStr
             WHERE partName = @partName AND lineCode = @lineCode 
               AND recordDate = @recordDate AND event = @event AND shift = @shift
-              AND ${columnToUpdate} = @pendingStr
+              AND LOWER(LTRIM(RTRIM(${columnToUpdate}))) = LOWER(@pendingStr)
         `);
 
         res.status(200).json({ success: true, message: 'Report signed successfully' });

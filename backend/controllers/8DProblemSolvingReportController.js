@@ -3,6 +3,27 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+  const raw =
+    req.params?.name ||
+    req.params?.username ||
+    req.params?.qcUsername ||
+    req.params?.peUsername ||
+    req.params?.hofUsername ||
+    req.params?.qc ||
+    req.params?.pe ||
+    req.params?.hof ||
+    req.query?.username ||
+    req.query?.name ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    '';
+  return String(raw).trim();
+};
+
 // ============================================================
 // 0. GET PART SETS FROM M3PartSets
 // ============================================================
@@ -72,9 +93,9 @@ const saveEightDReport = async (req, res) => {
     const category = header?.category || '';
     const problemFoundBy = header?.problemFoundBy || '';
     const problemFoundByOther = header?.problemFoundByOther || '';
-    const assignedQc = header?.assignedQc || '';
-    const assignedPe = header?.assignedPe || '';
-    const assignedHof = header?.assignedHof || '';
+    const assignedQc = String(header?.assignedQc || req.body?.assignedQc || '').trim();
+    const assignedPe = String(header?.assignedPe || req.body?.assignedPe || '').trim();
+    const assignedHof = String(header?.assignedHof || req.body?.assignedHof || '').trim();
 
     // Check existing record by Date + Shift + PartNo
     const checkReq = transaction.request();
@@ -455,16 +476,25 @@ const signEightDApproval = async (req, res) => {
 // ============================================================
 const getQcEightDReports = async (req, res) => {
   try {
-    const { name } = req.params;
+    const qcName = extractTargetUser(req);
     const shopId = req.query.shopId;
 
+    if (!qcName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input('qcName', sql.NVarChar(100), String(name || '').trim());
 
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
+    }
+
+    let userFilter = '';
+    if (qcName.toLowerCase() !== 'all') {
+      request.input('qcName', sql.NVarChar(100), qcName);
+      userFilter = ` AND (assignedQc IS NULL OR LTRIM(RTRIM(assignedQc)) = '' OR LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@qcName))`;
     }
 
     const result = await request.query(`
@@ -485,8 +515,8 @@ const getQcEightDReports = async (req, res) => {
         assignedHof,
         'Pending' AS status
       FROM EightDProblemSolvingReport
-      WHERE (Sign_QualityHead IS NULL OR Sign_QualityHead = '' OR Sign_QualityHead = 'Pending')
-        AND (assignedQc IS NULL OR assignedQc = '' OR LOWER(assignedQc) = LOWER(@qcName))
+      WHERE (Sign_QualityHead IS NULL OR LTRIM(RTRIM(Sign_QualityHead)) = '' OR Sign_QualityHead = 'Pending')
+        ${userFilter}
         ${shopFilter}
       ORDER BY ReportDate DESC, Id DESC
     `);
@@ -503,16 +533,25 @@ const getQcEightDReports = async (req, res) => {
 // ============================================================
 const getPeEightDReports = async (req, res) => {
   try {
-    const { name } = req.params;
+    const peName = extractTargetUser(req);
     const shopId = req.query.shopId;
 
+    if (!peName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input('peName', sql.NVarChar(100), String(name || '').trim());
 
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
+    }
+
+    let userFilter = '';
+    if (peName.toLowerCase() !== 'all') {
+      request.input('peName', sql.NVarChar(100), peName);
+      userFilter = ` AND (assignedPe IS NULL OR LTRIM(RTRIM(assignedPe)) = '' OR LOWER(LTRIM(RTRIM(assignedPe))) = LOWER(@peName))`;
     }
 
     const result = await request.query(`
@@ -533,8 +572,8 @@ const getPeEightDReports = async (req, res) => {
         assignedHof,
         'Pending' AS status
       FROM EightDProblemSolvingReport
-      WHERE (Sign_ProductionHead IS NULL OR Sign_ProductionHead = '' OR Sign_ProductionHead = 'Pending')
-        AND (assignedPe IS NULL OR assignedPe = '' OR LOWER(assignedPe) = LOWER(@peName))
+      WHERE (Sign_ProductionHead IS NULL OR LTRIM(RTRIM(Sign_ProductionHead)) = '' OR Sign_ProductionHead = 'Pending')
+        ${userFilter}
         ${shopFilter}
       ORDER BY ReportDate DESC, Id DESC
     `);
@@ -551,16 +590,25 @@ const getPeEightDReports = async (req, res) => {
 // ============================================================
 const getHofEightDReports = async (req, res) => {
   try {
-    const { name } = req.params;
+    const hofName = extractTargetUser(req);
     const shopId = req.query.shopId;
 
+    if (!hofName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input('hofName', sql.NVarChar(100), String(name || '').trim());
 
     let shopFilter = '';
     if (shopId) {
       request.input('machineShop', sql.NVarChar(50), String(shopId));
       shopFilter = ' AND MachineShop = @machineShop';
+    }
+
+    let userFilter = '';
+    if (hofName.toLowerCase() !== 'all') {
+      request.input('hofName', sql.NVarChar(100), hofName);
+      userFilter = ` AND (assignedHof IS NULL OR LTRIM(RTRIM(assignedHof)) = '' OR LOWER(LTRIM(RTRIM(assignedHof))) = LOWER(@hofName))`;
     }
 
     const result = await request.query(`
@@ -579,10 +627,11 @@ const getHofEightDReports = async (req, res) => {
         assignedQc,
         assignedPe,
         assignedHof,
+        assignedHof AS hofUsername,
         'Pending' AS status
       FROM EightDProblemSolvingReport
-      WHERE (Sign_HOFProduction IS NULL OR Sign_HOFProduction = '' OR Sign_HOFProduction = 'Pending')
-        AND (assignedHof IS NULL OR assignedHof = '' OR LOWER(assignedHof) = LOWER(@hofName))
+      WHERE (Sign_HOFProduction IS NULL OR LTRIM(RTRIM(Sign_HOFProduction)) = '' OR Sign_HOFProduction = 'Pending')
+        ${userFilter}
         ${shopFilter}
       ORDER BY ReportDate DESC, Id DESC
     `);
@@ -605,7 +654,8 @@ const signQcEightDApproval = async (req, res) => {
       return res.status(400).json({ message: 'Missing partNo or date' });
     }
 
-    const signVal = signature || qcUsername || 'Approved';
+    const signVal = String(signature || qcUsername || 'Approved').trim();
+    const qcIdentity = String(qcUsername || signature || '').trim();
     const cleanDate = String(date).split('T')[0];
 
     const request = new sql.Request();
@@ -619,6 +669,12 @@ const signQcEightDApproval = async (req, res) => {
       shiftFilter = ' AND Shift = @shift';
     }
 
+    let assigneeFilter = '';
+    if (qcIdentity) {
+      request.input('qcIdentity', sql.NVarChar(100), qcIdentity);
+      assigneeFilter = ` AND (assignedQc IS NULL OR LTRIM(RTRIM(assignedQc)) = '' OR LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@qcIdentity))`;
+    }
+
     const result = await request.query(`
       UPDATE EightDProblemSolvingReport 
       SET Sign_QualityHead = @signature,
@@ -628,7 +684,8 @@ const signQcEightDApproval = async (req, res) => {
           UpdatedAt = GETDATE()
       WHERE PartNo = @partNo 
         AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
-        AND (Sign_QualityHead IS NULL OR Sign_QualityHead = '' OR Sign_QualityHead = 'Pending')
+        AND (Sign_QualityHead IS NULL OR LTRIM(RTRIM(Sign_QualityHead)) = '' OR Sign_QualityHead = 'Pending')
+        ${assigneeFilter}
         ${shiftFilter}
     `);
 
@@ -654,7 +711,8 @@ const signPeEightDApproval = async (req, res) => {
       return res.status(400).json({ message: 'Missing partNo or date' });
     }
 
-    const signVal = signature || peUsername || 'Approved';
+    const signVal = String(signature || peUsername || 'Approved').trim();
+    const peIdentity = String(peUsername || signature || '').trim();
     const cleanDate = String(date).split('T')[0];
 
     const request = new sql.Request();
@@ -668,6 +726,12 @@ const signPeEightDApproval = async (req, res) => {
       shiftFilter = ' AND Shift = @shift';
     }
 
+    let assigneeFilter = '';
+    if (peIdentity) {
+      request.input('peIdentity', sql.NVarChar(100), peIdentity);
+      assigneeFilter = ` AND (assignedPe IS NULL OR LTRIM(RTRIM(assignedPe)) = '' OR LOWER(LTRIM(RTRIM(assignedPe))) = LOWER(@peIdentity))`;
+    }
+
     const result = await request.query(`
       UPDATE EightDProblemSolvingReport 
       SET Sign_ProductionHead = @signature,
@@ -677,7 +741,8 @@ const signPeEightDApproval = async (req, res) => {
           UpdatedAt = GETDATE()
       WHERE PartNo = @partNo 
         AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
-        AND (Sign_ProductionHead IS NULL OR Sign_ProductionHead = '' OR Sign_ProductionHead = 'Pending')
+        AND (Sign_ProductionHead IS NULL OR LTRIM(RTRIM(Sign_ProductionHead)) = '' OR Sign_ProductionHead = 'Pending')
+        ${assigneeFilter}
         ${shiftFilter}
     `);
 
@@ -703,7 +768,8 @@ const signHofEightDApproval = async (req, res) => {
       return res.status(400).json({ message: 'Missing partNo or date' });
     }
 
-    const signVal = signature || hofUsername || 'Approved';
+    const signVal = String(signature || hofUsername || 'Approved').trim();
+    const hofIdentity = String(hofUsername || signature || '').trim();
     const cleanDate = String(date).split('T')[0];
 
     const request = new sql.Request();
@@ -717,6 +783,12 @@ const signHofEightDApproval = async (req, res) => {
       shiftFilter = ' AND Shift = @shift';
     }
 
+    let assigneeFilter = '';
+    if (hofIdentity) {
+      request.input('hofIdentity', sql.NVarChar(100), hofIdentity);
+      assigneeFilter = ` AND (assignedHof IS NULL OR LTRIM(RTRIM(assignedHof)) = '' OR LOWER(LTRIM(RTRIM(assignedHof))) = LOWER(@hofIdentity))`;
+    }
+
     const result = await request.query(`
       UPDATE EightDProblemSolvingReport 
       SET Sign_HOFProduction = @signature,
@@ -726,7 +798,8 @@ const signHofEightDApproval = async (req, res) => {
           UpdatedAt = GETDATE()
       WHERE PartNo = @partNo 
         AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
-        AND (Sign_HOFProduction IS NULL OR Sign_HOFProduction = '' OR Sign_HOFProduction = 'Pending')
+        AND (Sign_HOFProduction IS NULL OR LTRIM(RTRIM(Sign_HOFProduction)) = '' OR Sign_HOFProduction = 'Pending')
+        ${assigneeFilter}
         ${shiftFilter}
     `);
 

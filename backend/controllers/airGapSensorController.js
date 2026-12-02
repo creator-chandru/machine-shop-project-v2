@@ -3,6 +3,24 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.name ||
+        req.params?.username ||
+        req.params?.peName ||
+        req.params?.peUsername ||
+        req.params?.pe ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // Helper to format Date objects or ISO strings cleanly to DD/MM/YYYY
 const formatDateDisplay = (dateVal) => {
     if (!dateVal) return '';
@@ -274,7 +292,7 @@ const saveAirGapSensor = async (req, res) => {
                 const shiftHasStatus = parameters.some((_, paramIdx) => (dateChecks[paramIdx]?.[shift] || '') !== '');
                 const lineInchargeSignature = lineSignatures[shift] || '';
 
-                let productionSignature = shiftProdSignatures?.[checkDate]?.[shift] || '';
+                let productionSignature = String(shiftProdSignatures?.[checkDate]?.[shift] || '').trim();
                 if (productionSignature && !productionSignature.startsWith('Pending [') && !productionSignature.startsWith('Approved (')) {
                     productionSignature = `Pending [${productionSignature}]`;
                 }
@@ -355,12 +373,23 @@ const saveAirGapSensor = async (req, res) => {
 // ============================================================
 const getPendingPEAirGapData = async (req, res) => {
     try {
-        const { name } = req.params;
+        const peName = extractTargetUser(req);
         const shopId = parseInt(req.query.shopId, 10);
 
+        if (!peName) {
+            return res.status(200).json([]);
+        }
+
         const request = new sql.Request();
-        const pendingString = `Pending [${String(name || '').trim()}]`;
-        request.input('peName', sql.NVarChar(255), pendingString);
+
+        let userFilter = '';
+        if (peName.toLowerCase() === 'all') {
+            userFilter = `productionSignature LIKE 'Pending [%]'`;
+        } else {
+            const pendingString = `Pending [${peName}]`;
+            request.input('peName', sql.NVarChar(255), pendingString);
+            userFilter = `LOWER(LTRIM(RTRIM(productionSignature))) = LOWER(@peName)`;
+        }
 
         let shopFilter = '';
         if (!isNaN(shopId)) {
@@ -374,7 +403,7 @@ const getPendingPEAirGapData = async (req, res) => {
                 FORMAT(checkDate, 'yyyy-MM-dd') AS reportDate,
                 MAX(productionSignature) AS productionSignature
             FROM AirGapSensorCheckSheet
-            WHERE productionSignature = @peName
+            WHERE ${userFilter}
               ${shopFilter}
             GROUP BY machineShop, lineCode, partNo, checkDate
             ORDER BY checkDate DESC
@@ -390,24 +419,29 @@ const getPendingPEAirGapData = async (req, res) => {
 // ============================================================
 const signPEApproval = async (req, res) => {
     try {
-        const { lineCode, partNo, date, signature } = req.body;
-        if (!lineCode || !date || !signature) return res.status(400).json({ error: 'Missing parameters' });
+        const { lineCode, partNo, date, signature, peUsername } = req.body;
+        const signVal = String(signature || peUsername || '').trim();
+        const peIdentity = String(peUsername || signature || '').trim();
+
+        if (!lineCode || !date || !signVal) {
+            return res.status(400).json({ error: 'Missing parameters' });
+        }
 
         let cleanDate = String(date).split('T')[0];
 
         const request = new sql.Request();
         request.input('lineCode', sql.NVarChar(100), lineCode)
-            .input('partNo', sql.NVarChar(100), partNo)
+            .input('partNo', sql.NVarChar(100), partNo || '')
             .input('checkDate', sql.NVarChar(50), cleanDate)
-            .input('approvedStr', sql.NVarChar(255), `Approved (${signature})`)
-            .input('pendingStr', sql.NVarChar(255), `Pending [${signature}]`);
+            .input('approvedStr', sql.NVarChar(255), `Approved (${signVal})`)
+            .input('pendingStr', sql.NVarChar(255), `Pending [${peIdentity}]`);
 
         const result = await request.query(`
             UPDATE AirGapSensorCheckSheet 
             SET productionSignature = @approvedStr
             WHERE lineCode = @lineCode AND partNo = @partNo
               AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
-              AND productionSignature = @pendingStr
+              AND LOWER(LTRIM(RTRIM(productionSignature))) = LOWER(@pendingStr)
         `);
 
         if (!result.rowsAffected[0]) return res.status(404).json({ error: 'No pending records found for your assignment' });

@@ -3,6 +3,24 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.name ||
+        req.params?.username ||
+        req.params?.hodName ||
+        req.params?.hodUsername ||
+        req.params?.hod ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // ============================================================
 // GET MACHINE SHOP DETAILS
 // ============================================================
@@ -154,7 +172,7 @@ const saveFourMChangeMonitoring = async (req, res) => {
     try {
         await transaction.begin();
 
-        let finalHodSign = hodSign || '';
+        let finalHodSign = String(hodSign || '').trim();
         if (finalHodSign && !finalHodSign.startsWith('Pending [') && !finalHodSign.startsWith('Approved (')) {
             finalHodSign = `Pending [${finalHodSign}]`;
         }
@@ -227,12 +245,23 @@ const saveFourMChangeMonitoring = async (req, res) => {
 // ============================================================
 const getPendingHODReports = async (req, res) => {
     try {
-        const { name } = req.params;
+        const hodUser = extractTargetUser(req);
         const shopId = parseInt(req.query.shopId, 10);
 
+        if (!hodUser) {
+            return res.status(200).json([]);
+        }
+
         const request = new sql.Request();
-        const pendingString = `Pending [${String(name || '').trim()}]`;
-        request.input('hodName', sql.NVarChar(255), pendingString);
+
+        let userFilter = '';
+        if (hodUser.toLowerCase() === 'all') {
+            userFilter = `hodSign LIKE 'Pending [%]'`;
+        } else {
+            const pendingString = `Pending [${hodUser}]`;
+            request.input('hodName', sql.NVarChar(255), pendingString);
+            userFilter = `LOWER(LTRIM(RTRIM(hodSign))) = LOWER(@hodName)`;
+        }
 
         let shopFilter = '';
         if (!isNaN(shopId)) {
@@ -244,7 +273,7 @@ const getPendingHODReports = async (req, res) => {
             SELECT 
                 machineShop, lineCode, partName, MAX(dateShift) as reportDate, MAX(hodSign) as hodSign
             FROM FourMChangeMonitoring
-            WHERE hodSign = @hodName ${shopFilter}
+            WHERE ${userFilter} ${shopFilter}
             GROUP BY machineShop, lineCode, partName
             ORDER BY reportDate DESC
         `);
@@ -259,19 +288,25 @@ const getPendingHODReports = async (req, res) => {
 // ============================================================
 const signHODApproval = async (req, res) => {
     try {
-        const { lineCode, partName, signature } = req.body;
-        if (!lineCode || !partName || !signature) return res.status(400).json({ error: 'Missing parameters' });
+        const { lineCode, partName, signature, hodUsername } = req.body;
+        const signVal = String(signature || hodUsername || '').trim();
+        const hodIdentity = String(hodUsername || signature || '').trim();
+
+        if (!lineCode || !partName || !signVal) {
+            return res.status(400).json({ error: 'Missing parameters' });
+        }
 
         const request = new sql.Request();
         request.input('lineCode', sql.NVarChar(100), lineCode)
                .input('partName', sql.NVarChar(255), partName)
-               .input('approvedStr', sql.NVarChar(255), `Approved (${signature})`)
-               .input('pendingStr', sql.NVarChar(255), `Pending [${signature}]`);
+               .input('approvedStr', sql.NVarChar(255), `Approved (${signVal})`)
+               .input('pendingStr', sql.NVarChar(255), `Pending [${hodIdentity}]`);
 
         const result = await request.query(`
             UPDATE FourMChangeMonitoring 
             SET hodSign = @approvedStr
-            WHERE lineCode = @lineCode AND partName = @partName AND hodSign = @pendingStr
+            WHERE lineCode = @lineCode AND partName = @partName
+              AND LOWER(LTRIM(RTRIM(hodSign))) = LOWER(@pendingStr)
         `);
 
         if (!result.rowsAffected[0]) return res.status(404).json({ error: 'No pending records found' });

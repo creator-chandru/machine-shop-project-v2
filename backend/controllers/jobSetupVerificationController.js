@@ -3,6 +3,23 @@ const PDFDocument = require("pdfkit");
 const fs = require("fs");
 const path = require("path");
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== "shopId");
+  const raw =
+    req.params?.name ||
+    req.params?.username ||
+    req.params?.qcUsername ||
+    req.params?.hofUsername ||
+    req.query?.username ||
+    req.query?.name ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : "") ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    "";
+  return String(raw).trim();
+};
+
 // Auto-ensure OperationNo column exists in JobSetupControlMaster table
 (async () => {
   try {
@@ -419,9 +436,9 @@ const saveJobSetupVerification = async (req, res) => {
     request.input("signShiftIncharge", sql.NVarChar(100), signatures.shiftIncharge);
     request.input("signHofInspection", sql.NVarChar(100), "Pending");
     request.input("signHofProduction", sql.NVarChar(100), "Pending");
-    request.input("assignedQc", sql.NVarChar(100), assignedQc);
-    request.input("assignedHofInspection", sql.NVarChar(100), assignedHofInspection);
-    request.input("assignedHofProduction", sql.NVarChar(100), assignedHof);
+    request.input("assignedQc", sql.NVarChar(100), String(assignedQc).trim());
+    request.input("assignedHofInspection", sql.NVarChar(100), String(assignedHofInspection).trim());
+    request.input("assignedHofProduction", sql.NVarChar(100), String(assignedHof).trim());
     request.input("status", sql.NVarChar(50), "Submitted");
 
     const insertResult = await request.query(`
@@ -490,11 +507,20 @@ const getHofInspectionUsers = async (req, res) => {
 
 const makePendingHandler = (signCol, assignedCol, label) => async (req, res) => {
   try {
-    const { name } = req.params;
+    const assignedName = extractTargetUser(req);
     const shopId = req.query.shopId;
 
+    if (!assignedName) {
+      return res.status(200).json([]);
+    }
+
     const request = new sql.Request();
-    request.input("assignedName", sql.NVarChar(100), String(name || "").trim());
+
+    let userFilter = "";
+    if (assignedName.toLowerCase() !== "all") {
+      request.input("assignedName", sql.NVarChar(100), assignedName);
+      userFilter = ` AND LTRIM(RTRIM(ISNULL(${assignedCol}, ''))) <> '' AND LOWER(LTRIM(RTRIM(${assignedCol}))) = LOWER(@assignedName)`;
+    }
 
     let shopFilter = "";
     if (shopId) {
@@ -519,8 +545,8 @@ const makePendingHandler = (signCol, assignedCol, label) => async (req, res) => 
       FROM dbo.JobSetupVerification
       WHERE IsMasterTemplate = 0
         AND ReportDate IS NOT NULL
-        AND (${signCol} IS NULL OR ${signCol} = '' OR ${signCol} = 'Pending')
-        AND LOWER(ISNULL(${assignedCol}, '')) = LOWER(@assignedName)
+        AND (${signCol} IS NULL OR LTRIM(RTRIM(${signCol})) = '' OR ${signCol} = 'Pending')
+        ${userFilter}
         ${shopFilter}
       ORDER BY ReportDate DESC, Id DESC
     `);
@@ -566,8 +592,8 @@ const makeSignHandler = ({ signCol, assignedCol, otherCols, label }) => async (r
           UpdatedAt = GETDATE()
       WHERE Id = @id
         AND IsMasterTemplate = 0
-        AND (${signCol} IS NULL OR ${signCol} = '' OR ${signCol} = 'Pending')
-        AND LOWER(ISNULL(${assignedCol}, '')) = LOWER(@signer)
+        AND (${signCol} IS NULL OR LTRIM(RTRIM(${signCol})) = '' OR ${signCol} = 'Pending')
+        AND LOWER(LTRIM(RTRIM(ISNULL(${assignedCol}, '')))) = LOWER(@signer)
     `);
 
     if (!result.rowsAffected[0]) {

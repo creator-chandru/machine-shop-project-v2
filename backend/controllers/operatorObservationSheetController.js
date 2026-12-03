@@ -3,6 +3,23 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.hofUsername ||
+        req.params?.username ||
+        req.params?.name ||
+        req.params?.hof ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // ============================================================
 // SAVE OPERATOR OBSERVATION SHEET
 // ============================================================
@@ -60,8 +77,8 @@ const saveOperatorObservationSheet = async (req, res) => {
 
                     // Footer values
                     .input('operatorFeedback', sql.NVarChar(sql.MAX), footer?.operatorFeedback || '')
-                    .input('reviewedBy', sql.NVarChar(100), footer?.reviewedBy || '')
-                    .input('approvedBy', sql.NVarChar(100), footer?.approvedBy || '')
+                    .input('reviewedBy', sql.NVarChar(100), String(footer?.reviewedBy || '').trim())
+                    .input('approvedBy', sql.NVarChar(100), String(footer?.approvedBy || '').trim())
                     .input('reviewDate', sql.Date, footer?.reviewDate || header.testDate);
 
                 await request.query(`
@@ -392,18 +409,29 @@ const getHofUsers = async (req, res) => {
 // GET PENDING OPERATOR OBSERVATIONS FOR HOF
 // ============================================================
 const getPendingObservationsForHof = async (req, res) => {
-    const { hofUsername } = req.params;
+    const hofUsername = extractTargetUser(req);
     const { shopId } = req.query;
+
+    if (!hofUsername) {
+        return res.status(200).json([]);
+    }
 
     try {
         const request = new sql.Request();
-        request.input('hofUsername', sql.NVarChar(100), hofUsername);
-        
+
+        let userFilter = '';
+        if (hofUsername.toLowerCase() === 'all') {
+            userFilter = `approvedBy IS NOT NULL AND LTRIM(RTRIM(approvedBy)) <> '' AND approvedBy NOT LIKE '%(Verified)%'`;
+        } else {
+            request.input('hofUsername', sql.NVarChar(100), hofUsername);
+            userFilter = `LTRIM(RTRIM(ISNULL(approvedBy, ''))) <> '' AND LOWER(LTRIM(RTRIM(approvedBy))) = LOWER(@hofUsername)`;
+        }
+
         let query = `
             SELECT DISTINCT
                 employeeCode, employeeName, testDate as reportDate, machineShop, approvedBy
             FROM OperatorObservationSheet
-            WHERE approvedBy = @hofUsername
+            WHERE ${userFilter}
         `;
 
         if (shopId) {
@@ -423,20 +451,32 @@ const getPendingObservationsForHof = async (req, res) => {
 // SIGN OPERATOR OBSERVATION (HOF)
 // ============================================================
 const signOperatorObservationHof = async (req, res) => {
-    const { employeeCode, date, signature } = req.body;
+    const { employeeCode, date, signature, hofUsername } = req.body;
+    const cleanSig = String(signature || hofUsername || '').trim();
+    const hofIdentity = String(hofUsername || signature || '').trim();
+
+    if (!employeeCode || !date || !cleanSig) {
+        return res.status(400).json({ error: 'employeeCode, date and signature are required' });
+    }
 
     try {
         const request = new sql.Request();
         request.input('employeeCode', sql.NVarChar(50), employeeCode)
                .input('testDate', sql.Date, date)
-               .input('signature', sql.NVarChar(100), signature + ' (Verified)');
+               .input('hofIdentity', sql.NVarChar(100), hofIdentity)
+               .input('signature', sql.NVarChar(100), `${cleanSig} (Verified)`);
 
-        await request.query(`
+        const result = await request.query(`
             UPDATE OperatorObservationSheet
             SET approvedBy = @signature
             WHERE employeeCode = @employeeCode 
               AND CONVERT(date, testDate) = CONVERT(date, @testDate)
+              AND LOWER(LTRIM(RTRIM(ISNULL(approvedBy, '')))) = LOWER(@hofIdentity)
         `);
+
+        if (!result.rowsAffected[0]) {
+            return res.status(404).json({ error: 'No pending observation sheet found for your assignment' });
+        }
 
         return res.status(200).json({ message: 'Observation Sheet approved successfully' });
     } catch (err) {

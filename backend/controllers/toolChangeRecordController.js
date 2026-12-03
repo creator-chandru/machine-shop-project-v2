@@ -3,6 +3,24 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.name ||
+        req.params?.username ||
+        req.params?.qcName ||
+        req.params?.qcUsername ||
+        req.params?.qc ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // Helper to sanitize time values for SQL TIME/VARCHAR data type
 const sanitizeTime = (timeStr) => {
     if (!timeStr || typeof timeStr !== 'string' || !timeStr.trim()) {
@@ -215,7 +233,7 @@ const saveToolChangeRecord = async (req, res) => {
             const shift = sec.shift || 'I';
             const fromTime = sanitizeTime(sec.from || sec.fromTime);
             const toTime = sanitizeTime(sec.to || sec.toTime);
-            const assignedQc = sec.assignedQc || '';
+            const assignedQc = String(sec.assignedQc || '').trim();
             let partTraceability = sec.partTraceability || '';
             if (!partTraceability.trim()) {
                 partTraceability = await generatePartTraceability(transaction, lineCode, checkDate, shift);
@@ -291,11 +309,20 @@ const saveToolChangeRecord = async (req, res) => {
 // ============================================================
 const getQcReports = async (req, res) => {
     try {
-        const { name } = req.params;
+        const qcName = extractTargetUser(req);
         const shopId = parseInt(req.query.shopId, 10);
 
+        if (!qcName) {
+            return res.status(200).json([]);
+        }
+
         const request = new sql.Request();
-        request.input('qcName', sql.NVarChar(100), String(name || '').trim());
+
+        let userFilter = '';
+        if (qcName.toLowerCase() !== 'all') {
+            request.input('qcName', sql.NVarChar(100), qcName);
+            userFilter = ` AND LTRIM(RTRIM(ISNULL(assignedQc, ''))) <> '' AND LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@qcName)`;
+        }
 
         let shopFilter = '';
         if (!isNaN(shopId)) {
@@ -317,8 +344,8 @@ const getQcReports = async (req, res) => {
                 MAX(verifiedByQcSignature) AS verifiedByQcSignature,
                 'Pending' AS status
             FROM ToolChangeRecord
-            WHERE (verifiedByQcSignature IS NULL OR verifiedByQcSignature = '' OR verifiedByQcSignature = 'Pending')
-              AND LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@qcName)
+            WHERE (verifiedByQcSignature IS NULL OR LTRIM(RTRIM(verifiedByQcSignature)) = '' OR verifiedByQcSignature = 'Pending')
+              ${userFilter}
               ${shopFilter}
             GROUP BY machineShop, lineCode, checkDate, machineNo
             ORDER BY checkDate DESC, MIN(id) DESC
@@ -341,7 +368,7 @@ const signQcApproval = async (req, res) => {
             return res.status(400).json({ message: 'Missing lineCode, date, machineNo or qcUsername' });
         }
 
-        const signVal = signature || qcUsername;
+        const signVal = String(signature || qcUsername).trim();
         let cleanDate = String(date).split('T')[0];
         if (cleanDate.includes('/')) {
             const p = cleanDate.split('/');
@@ -361,8 +388,8 @@ const signQcApproval = async (req, res) => {
             WHERE lineCode = @lineCode 
               AND machineNo = @machineNo
               AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
-              AND (verifiedByQcSignature IS NULL OR verifiedByQcSignature = '' OR verifiedByQcSignature = 'Pending')
-              AND LOWER(LTRIM(RTRIM(assignedQc))) = LOWER(@qcName)
+              AND (verifiedByQcSignature IS NULL OR LTRIM(RTRIM(verifiedByQcSignature)) = '' OR verifiedByQcSignature = 'Pending')
+              AND LOWER(LTRIM(RTRIM(ISNULL(assignedQc, '')))) = LOWER(@qcName)
         `);
 
         if (!result.rowsAffected[0]) {

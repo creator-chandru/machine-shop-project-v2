@@ -3,6 +3,24 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.name ||
+        req.params?.username ||
+        req.params?.hofName ||
+        req.params?.hofUsername ||
+        req.params?.hof ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // Helper to format Date objects or ISO strings cleanly to DD/MM/YYYY
 const formatDateDisplay = (dateVal) => {
     if (!dateVal) return '';
@@ -121,7 +139,7 @@ const saveLPABottomLevel = async (req, res) => {
 
         const checkDate = header.date;
 
-        let formattedHofSign = hofSignature || '';
+        let formattedHofSign = String(hofSignature || '').trim();
         if (formattedHofSign && !formattedHofSign.startsWith('Pending [') && !formattedHofSign.startsWith('Approved (')) {
             formattedHofSign = `Pending [${formattedHofSign}]`;
         }
@@ -199,12 +217,23 @@ const saveLPABottomLevel = async (req, res) => {
 // ============================================================
 const getPendingHOFLPAData = async (req, res) => {
     try {
-        const { name } = req.params;
+        const hofUser = extractTargetUser(req);
         const shopId = parseInt(req.query.shopId, 10);
 
+        if (!hofUser) {
+            return res.status(200).json([]);
+        }
+
         const request = new sql.Request();
-        const pendingString = `Pending [${String(name || '').trim()}]`;
-        request.input('hofName', sql.NVarChar(255), pendingString);
+
+        let userFilter = '';
+        if (hofUser.toLowerCase() === 'all') {
+            userFilter = `hofSignature LIKE 'Pending [%]'`;
+        } else {
+            const pendingString = `Pending [${hofUser}]`;
+            request.input('hofName', sql.NVarChar(255), pendingString);
+            userFilter = `LOWER(LTRIM(RTRIM(hofSignature))) = LOWER(@hofName)`;
+        }
 
         let shopFilter = '';
         if (!isNaN(shopId)) {
@@ -219,7 +248,7 @@ const getPendingHOFLPAData = async (req, res) => {
                 MAX(supervisorSignature) AS supervisorSignature,
                 MAX(hofSignature) AS hofSignature
             FROM LayeredProcessAuditBottomLevel
-            WHERE hofSignature = @hofName
+            WHERE ${userFilter}
               ${shopFilter}
             GROUP BY machineShop, lineCode, checkDate
             ORDER BY checkDate DESC
@@ -235,8 +264,11 @@ const getPendingHOFLPAData = async (req, res) => {
 // ============================================================
 const signHOFApproval = async (req, res) => {
     try {
-        const { lineCode, date, signature } = req.body;
-        if (!lineCode || !date || !signature) {
+        const { lineCode, date, signature, hofUsername } = req.body;
+        const signVal = String(signature || hofUsername || '').trim();
+        const hofIdentity = String(hofUsername || signature || '').trim();
+
+        if (!lineCode || !date || !signVal) {
             return res.status(400).json({ error: 'Missing parameters' });
         }
 
@@ -245,15 +277,15 @@ const signHOFApproval = async (req, res) => {
         const request = new sql.Request();
         request.input('lineCode', sql.NVarChar(50), lineCode)
             .input('checkDate', sql.NVarChar(50), cleanDate)
-            .input('approvedStr', sql.NVarChar(255), `Approved (${signature})`)
-            .input('pendingStr', sql.NVarChar(255), `Pending [${signature}]`);
+            .input('approvedStr', sql.NVarChar(255), `Approved (${signVal})`)
+            .input('pendingStr', sql.NVarChar(255), `Pending [${hofIdentity}]`);
 
         const result = await request.query(`
             UPDATE LayeredProcessAuditBottomLevel 
             SET hofSignature = @approvedStr
             WHERE lineCode = @lineCode 
               AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
-              AND hofSignature = @pendingStr
+              AND LOWER(LTRIM(RTRIM(hofSignature))) = LOWER(@pendingStr)
         `);
 
         if (!result.rowsAffected[0]) {

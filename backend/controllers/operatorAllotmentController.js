@@ -10,6 +10,24 @@ const DEFAULT_QF_VALUE = 'QF/07/MPD-06, Revision 05 dt 10.07.2026';
 const PE_ROLES = ['productengineer', 'productionengineer', 'pe'];
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+  const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+  const raw =
+    req.params?.name ||
+    req.params?.username ||
+    req.params?.peName ||
+    req.params?.peUsername ||
+    req.query?.peUsername ||
+    req.query?.username ||
+    req.query?.name ||
+    (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+    req.user?.username ||
+    req.user?.employeeId ||
+    '';
+  return String(raw).trim();
+};
+
 // Returns a valid 'YYYY-MM-DD' string or null (never throws, never returns garbage)
 const cleanDateStr = (date) => {
   if (!date) return null;
@@ -198,11 +216,13 @@ const saveOperatorAllotment = async (req, res) => {
     const cleanDate = cleanDateStr(recordDate);
     if (!cleanDate) return res.status(400).json({ error: 'Invalid date' });
 
+    const trimmedPE = String(productEngineer).trim();
+
     // Product Engineer must really be a PE
     const peCheck = await sql.query`
       SELECT TOP 1 username
       FROM dbo.MachineShopUsers
-      WHERE LOWER(LTRIM(RTRIM(username))) = LOWER(LTRIM(RTRIM(${productEngineer})))
+      WHERE LOWER(LTRIM(RTRIM(username))) = LOWER(${trimmedPE})
         AND LOWER(LTRIM(RTRIM(role))) IN ('productengineer', 'productionengineer', 'pe')
     `;
     if (peCheck.recordset.length === 0) {
@@ -221,7 +241,7 @@ const saveOperatorAllotment = async (req, res) => {
         oprNo5 = ${oprNo5 || null},
         proQty = ${proQty || null},
         incNo = ${incNo || null},
-        productEngineer = ${productEngineer},
+        productEngineer = ${trimmedPE},
         peStatus = 'Pending',
         peSignature = NULL,
         peApprovedAt = NULL,
@@ -265,7 +285,7 @@ const saveOperatorAllotment = async (req, res) => {
       (
         ${lineCode}, CONVERT(date, ${cleanDate}), ${shift},
         ${oprNo1 || null}, ${oprNo2 || null}, ${oprNo3 || null}, ${oprNo4 || null}, ${oprNo5 || null},
-        ${proQty || null}, ${incNo || null}, ${productEngineer},
+        ${proQty || null}, ${incNo || null}, ${trimmedPE},
         'Pending', GETDATE(), GETDATE()
       )
     `;
@@ -286,18 +306,20 @@ const saveOperatorAllotment = async (req, res) => {
 // ============================================================
 const getPendingPEOperatorAllotment = async (req, res) => {
   try {
-    const { name } = req.params;
-    const targetPE = name || req.query.peUsername;
+    const targetPE = extractTargetUser(req);
+
+    if (!targetPE) {
+      return res.status(200).json({ records: [] });
+    }
 
     let result;
-    if (targetPE && targetPE !== 'all') {
+    if (targetPE.toLowerCase() === 'all') {
       result = await sql.query`
         SELECT id, lineCode, shift, productEngineer,
                FORMAT(recordDate, 'yyyy-MM-dd') AS recordDate,
                'Pending' AS status
         FROM dbo.OperatorAllotmentSheet
-        WHERE (peStatus IS NULL OR peStatus = '' OR peStatus = 'Pending')
-          AND LOWER(LTRIM(RTRIM(productEngineer))) = LOWER(LTRIM(RTRIM(${targetPE})))
+        WHERE (peStatus IS NULL OR LTRIM(RTRIM(peStatus)) = '' OR peStatus = 'Pending')
         ORDER BY recordDate DESC, id DESC
       `;
     } else {
@@ -306,7 +328,9 @@ const getPendingPEOperatorAllotment = async (req, res) => {
                FORMAT(recordDate, 'yyyy-MM-dd') AS recordDate,
                'Pending' AS status
         FROM dbo.OperatorAllotmentSheet
-        WHERE (peStatus IS NULL OR peStatus = '' OR peStatus = 'Pending')
+        WHERE (peStatus IS NULL OR LTRIM(RTRIM(peStatus)) = '' OR peStatus = 'Pending')
+          AND LTRIM(RTRIM(ISNULL(productEngineer, ''))) <> ''
+          AND LOWER(LTRIM(RTRIM(productEngineer))) = LOWER(${targetPE})
         ORDER BY recordDate DESC, id DESC
       `;
     }
@@ -323,12 +347,14 @@ const getPendingPEOperatorAllotment = async (req, res) => {
 // ============================================================
 const signPEOperatorAllotment = async (req, res) => {
   try {
-    const { id, peSignature } = req.body || {};
+    const { id, peSignature, peUsername } = req.body || {};
 
     if (!id) return res.status(400).json({ error: 'Record ID is required' });
-    if (!peSignature) return res.status(400).json({ error: 'PE signature is required' });
+    if (!peSignature && !peUsername) return res.status(400).json({ error: 'PE signature is required' });
 
-    const approvedStr = `Approved (${String(peSignature).trim()})`;
+    const signVal = String(peSignature || peUsername).trim();
+    const peIdentity = String(peUsername || peSignature).trim();
+    const approvedStr = `Approved (${signVal})`;
 
     const result = await sql.query`
       UPDATE dbo.OperatorAllotmentSheet
@@ -337,11 +363,13 @@ const signPEOperatorAllotment = async (req, res) => {
         peStatus = 'Approved',
         peApprovedAt = GETDATE(),
         updatedAt = GETDATE()
-      WHERE id = ${id} AND (peStatus IS NULL OR peStatus = '' OR peStatus = 'Pending')
+      WHERE id = ${id}
+        AND (peStatus IS NULL OR LTRIM(RTRIM(peStatus)) = '' OR peStatus = 'Pending')
+        AND LOWER(LTRIM(RTRIM(ISNULL(productEngineer, '')))) = LOWER(${peIdentity})
     `;
 
     if (result.rowsAffected[0] === 0) {
-      return res.status(404).json({ error: 'Record not found or already approved' });
+      return res.status(404).json({ error: 'Record not found, already approved, or not assigned to you' });
     }
 
     return res.status(200).json({

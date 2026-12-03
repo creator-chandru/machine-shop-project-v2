@@ -3,6 +3,23 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Extract target username regardless of Express route param name
+const extractTargetUser = (req) => {
+    const paramEntries = Object.entries(req.params || {}).filter(([k]) => k !== 'shopId');
+    const raw =
+        req.params?.name ||
+        req.params?.username ||
+        req.params?.approverName ||
+        req.params?.approver ||
+        req.query?.username ||
+        req.query?.name ||
+        (paramEntries.length > 0 ? paramEntries[0][1] : '') ||
+        req.user?.username ||
+        req.user?.employeeId ||
+        '';
+    return String(raw).trim();
+};
+
 // Helper to format Date objects or ISO strings cleanly to DD/MM/YYYY
 const formatDateDisplay = (dateVal) => {
     if (!dateVal) return '';
@@ -119,7 +136,7 @@ const saveRobotManualTransition = async (req, res) => {
         const checkDate = header.date;
         const shift = header.shift;
 
-        let formattedApprovedBy = approvedBy || '';
+        let formattedApprovedBy = String(approvedBy || '').trim();
         if (formattedApprovedBy && !formattedApprovedBy.startsWith('Pending [') && !formattedApprovedBy.startsWith('Approved (')) {
             formattedApprovedBy = `Pending [${formattedApprovedBy}]`;
         }
@@ -207,12 +224,23 @@ const saveRobotManualTransition = async (req, res) => {
 // ============================================================
 const getPendingApprovals = async (req, res) => {
     try {
-        const { name } = req.params;
+        const approverUser = extractTargetUser(req);
         const shopId = parseInt(req.query.shopId, 10);
 
+        if (!approverUser) {
+            return res.status(200).json([]);
+        }
+
         const request = new sql.Request();
-        const pendingString = `Pending [${String(name || '').trim()}]`;
-        request.input('approverName', sql.NVarChar(255), pendingString);
+
+        let userFilter = '';
+        if (approverUser.toLowerCase() === 'all') {
+            userFilter = `approvedBy LIKE 'Pending [%]'`;
+        } else {
+            const pendingString = `Pending [${approverUser}]`;
+            request.input('approverName', sql.NVarChar(255), pendingString);
+            userFilter = `LOWER(LTRIM(RTRIM(approvedBy))) = LOWER(@approverName)`;
+        }
 
         let shopFilter = '';
         if (!isNaN(shopId)) {
@@ -227,7 +255,7 @@ const getPendingApprovals = async (req, res) => {
                 MAX(verifiedBy) AS verifiedBy,
                 MAX(approvedBy) AS approvedBy
             FROM RobotManualTransitionCheckSheet
-            WHERE approvedBy = @approverName
+            WHERE ${userFilter}
               ${shopFilter}
             GROUP BY machineShop, lineCode, checkDate, shift
             ORDER BY checkDate DESC
@@ -243,8 +271,11 @@ const getPendingApprovals = async (req, res) => {
 // ============================================================
 const signApproval = async (req, res) => {
     try {
-        const { lineCode, date, shift, signature } = req.body;
-        if (!lineCode || !date || !shift || !signature) {
+        const { lineCode, date, shift, signature, username, approverUsername } = req.body;
+        const signVal = String(signature || username || approverUsername || '').trim();
+        const approverIdentity = String(approverUsername || username || signature || '').trim();
+
+        if (!lineCode || !date || !shift || !signVal) {
             return res.status(400).json({ error: 'Missing parameters' });
         }
 
@@ -254,8 +285,8 @@ const signApproval = async (req, res) => {
         request.input('lineCode', sql.NVarChar(50), lineCode)
             .input('checkDate', sql.NVarChar(50), cleanDate)
             .input('shift', sql.NVarChar(10), shift)
-            .input('approvedStr', sql.NVarChar(255), `Approved (${signature})`)
-            .input('pendingStr', sql.NVarChar(255), `Pending [${signature}]`);
+            .input('approvedStr', sql.NVarChar(255), `Approved (${signVal})`)
+            .input('pendingStr', sql.NVarChar(255), `Pending [${approverIdentity}]`);
 
         const result = await request.query(`
             UPDATE RobotManualTransitionCheckSheet 
@@ -263,7 +294,7 @@ const signApproval = async (req, res) => {
             WHERE lineCode = @lineCode 
               AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
               AND shift = @shift
-              AND approvedBy = @pendingStr
+              AND LOWER(LTRIM(RTRIM(approvedBy))) = LOWER(@pendingStr)
         `);
 
         if (!result.rowsAffected[0]) {

@@ -32,7 +32,7 @@ const operatorObservationPlanRoutes = require("./routes/operatorObservationPlanR
 const layeredProcessAuditRoutes = require("./routes/layeredProcessAuditRoutes.js");
 const robotControlsRoutes = require("./routes/robotControlsRoutes.js");
 const robotManualTransitionRoutes = require("./routes/robotManualTransitionRoutes.js");
-
+const shiftManagerRoutes = require("./routes/ShiftManagerroutes.js");
 const app = express();
 
 app.use(cors({
@@ -74,7 +74,7 @@ app.use('/api', operatorObservationPlanRoutes);
 app.use('/api', layeredProcessAuditRoutes);
 app.use('/api', robotControlsRoutes);
 app.use('/api', robotManualTransitionRoutes);
-
+app.use('/api/shift-manager', shiftManagerRoutes);
 app.use(express.json({ limit: "25mb"}));
 
 const PORT = process.env.PORT || 5000;

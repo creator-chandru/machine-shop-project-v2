@@ -259,14 +259,18 @@ export default function EightDProblemSolvingReport() {
     }, 0);
   };
 
-  // Fetch Part Sets from M3PartSets and Approver lists
+// Fetch Part Sets dynamically by shopId and Approver lists
   useEffect(() => {
     const fetchMasterData = async () => {
       try {
+        setLoadingPartSets(true);
         const token = localStorage.getItem("token");
         const headers = { Authorization: `Bearer ${token}` };
 
-        const partRes = await fetch(`${process.env.REACT_APP_API_URL || ""}/api/8d-report/part-sets`, { headers });
+        const partRes = await fetch(
+          `${process.env.REACT_APP_API_URL || ""}/api/8d-report/part-sets?shopId=${shopId || 3}`,
+          { headers }
+        );
         if (partRes.ok) {
           const pData = await partRes.json();
           setPartSets(pData || []);
@@ -297,7 +301,7 @@ export default function EightDProblemSolvingReport() {
       }
     };
     fetchMasterData();
-  }, []);
+  }, [shopId]);
 
   // Fetch QF History on Mount
   useEffect(() => {

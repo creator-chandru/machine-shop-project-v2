@@ -791,11 +791,13 @@ const Hod = () => {
         </div>
       </div>
 
-      <AddPartSetModal
-        isOpen={isAddPartSetOpen}
-        onClose={() => setIsAddPartSetOpen(false)}
-        defaultShopId={shopId || "3"}
-      />
+      <div className="text-gray-900">
+        <AddPartSetModal
+          isOpen={isAddPartSetOpen}
+          onClose={() => setIsAddPartSetOpen(false)}
+          defaultShopId={shopId || "3"}
+        />
+      </div>
 
       {/* COMPETENCY EXAM QUESTION MANAGER MODAL */}
       {isCompetencyManagerOpen && (

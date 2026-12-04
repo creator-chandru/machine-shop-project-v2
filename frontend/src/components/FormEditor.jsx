@@ -1,0 +1,812 @@
+import React, { useState } from "react";
+import {
+  ClipboardCheck,
+  Wrench,
+  FileDown,
+  Edit3,
+  Calendar,
+  X,
+  Search,
+  ArrowLeft,
+  Save,
+} from "lucide-react";
+
+const PRE_OP_PARAM_META = {
+  1: { label: "System pressure", specEditable: true },
+  2: { label: "Clamping pressure", specEditable: true },
+  3: { label: "Orientation pressure", specEditable: true },
+  4: { label: "PROGRAM NO", specEditable: true },
+  5: { label: "Hydraulic oil level", specEditable: false },
+  6: { label: "Coolant oil level", specEditable: false },
+  7: { label: "Lub oil Level", specEditable: false },
+  8: { label: "Coolant oil ratio", specEditable: false },
+  9: { label: "Air pressure Level", specEditable: false },
+  10: { label: "Fixture Condition", specEditable: false },
+  11: { label: "Andon Tower Lamp Condition", specEditable: false },
+  12: { label: "Double Hand switches, Limit switches, Safety sensors", specEditable: false },
+};
+
+const FORMS = [
+  {
+    id: "pre-operation",
+    title: "Pre-Operation Checklist",
+    code: "QF/07/MPD-13",
+    description:
+      "Download date-range PDF reports or edit submitted checklist entries by date and line code.",
+    icon: ClipboardCheck,
+    reportEndpoint: "/api/pre-operation-checklist/report",
+    recordsEndpoint: "/api/pre-operation-checklist/admin/records",
+    updateEndpoint: "/api/pre-operation-checklist/admin/update",
+    pdfPrefix: "PreOperation",
+  },
+  {
+    id: "level1-maintenance",
+    title: "Level 1 Maintenance",
+    code: "QF/07/MPD-47",
+    description:
+      "Download date-range PDF reports or edit submitted Level 1 maintenance checksheets by date and line code.",
+    icon: Wrench,
+    reportEndpoint: "/api/level1-maintenance-checklist/report",
+    recordsEndpoint: "/api/level1-maintenance-checklist/admin/records",
+    updateEndpoint: "/api/level1-maintenance-checklist/admin/update",
+    pdfPrefix: "Level1_Maintenance",
+  },
+];
+
+const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
+  const API_BASE = process.env.REACT_APP_API_URL || "";
+
+  // Active form for PDF modal
+  const [activePdfForm, setActivePdfForm] = useState(null);
+  const [pdfFromDate, setPdfFromDate] = useState("");
+  const [pdfToDate, setPdfToDate] = useState("");
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+
+  // Active form for Edit modal
+  const [activeEditForm, setActiveEditForm] = useState(null);
+  const [filterDate, setFilterDate] = useState("");
+  const [filterLineCode, setFilterLineCode] = useState("");
+  const [isLoadingRecords, setIsLoadingRecords] = useState(false);
+  const [recordsList, setRecordsList] = useState([]);
+  const [hasSearched, setHasSearched] = useState(false);
+
+  // Selected submission for editing
+  const [selectedRecord, setSelectedRecord] = useState(null);
+  const [isUpdating, setIsUpdating] = useState(false);
+
+  // ============================================================
+  // PDF DOWNLOAD
+  // ============================================================
+  const handleDownloadPdfRange = async () => {
+    if (!activePdfForm) return;
+    if (!pdfFromDate || !pdfToDate) {
+      triggerToast("Please select both From Date and To Date.", "error");
+      return;
+    }
+    if (pdfFromDate > pdfToDate) {
+      triggerToast("From Date cannot be later than To Date.", "error");
+      return;
+    }
+
+    setIsDownloadingPdf(true);
+    try {
+      const token = localStorage.getItem("token");
+      const params = new URLSearchParams({
+        fromDate: pdfFromDate,
+        toDate: pdfToDate,
+        shopId: String(shopId),
+      });
+
+      const res = await fetch(
+        `${API_BASE}${activePdfForm.reportEndpoint}?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      if (res.status === 404) {
+        throw new Error("No records found for the selected date range.");
+      }
+      if (!res.ok) throw new Error("Failed to download PDF report.");
+
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = `${activePdfForm.pdfPrefix}_Shop${shopId}_${pdfFromDate}_to_${pdfToDate}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+      setActivePdfForm(null);
+      triggerToast("PDF downloaded successfully!", "success");
+    } catch (err) {
+      triggerToast(err.message || "Failed to generate PDF.", "error");
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  // ============================================================
+  // LOAD SUBMISSIONS BY DATE & LINE CODE
+  // ============================================================
+  const handleLoadData = async () => {
+    if (!activeEditForm) return;
+    if (!filterDate || !filterLineCode) {
+      triggerToast("Please select both Date and Line Code.", "error");
+      return;
+    }
+
+    setIsLoadingRecords(true);
+    setSelectedRecord(null);
+    setHasSearched(true);
+
+    try {
+      const token = localStorage.getItem("token");
+      const params = new URLSearchParams({
+        shopId: String(shopId),
+        date: filterDate,
+        lineCode: filterLineCode,
+      });
+
+      const res = await fetch(
+        `${API_BASE}${activeEditForm.recordsEndpoint}?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      if (!res.ok) throw new Error("Failed to load records.");
+      const data = await res.json();
+      setRecordsList(data);
+    } catch (err) {
+      triggerToast(err.message || "Error loading records.", "error");
+      setRecordsList([]);
+    } finally {
+      setIsLoadingRecords(false);
+    }
+  };
+
+  // ============================================================
+  // EDIT & UPDATE RECORD
+  // ============================================================
+  const handleItemChange = (itemId, field, newValue) => {
+    setSelectedRecord((prev) => ({
+      ...prev,
+      items: prev.items.map((item) =>
+        item.id === itemId ? { ...item, [field]: newValue } : item
+      ),
+    }));
+  };
+
+  const handleUpdateRecord = async () => {
+    if (!selectedRecord || !activeEditForm) return;
+    setIsUpdating(true);
+
+    try {
+      const token = localStorage.getItem("token");
+      const payload =
+        activeEditForm.id === "pre-operation"
+          ? {
+              opNo: selectedRecord.opNo,
+              operatorSignature: selectedRecord.operatorSignature,
+              shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+              items: selectedRecord.items,
+            }
+          : {
+              opNo: selectedRecord.opNo,
+              shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+              peSignature: selectedRecord.peSignature,
+              items: selectedRecord.items,
+            };
+
+      const res = await fetch(`${API_BASE}${activeEditForm.updateEndpoint}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) throw new Error("Failed to update checklist.");
+
+      triggerToast("Checklist updated successfully!", "success");
+      setSelectedRecord(null);
+      handleLoadData();
+    } catch (err) {
+      triggerToast(err.message || "Update failed.", "error");
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const openEditModal = (form) => {
+    setActiveEditForm(form);
+    setSelectedRecord(null);
+    setRecordsList([]);
+    setHasSearched(false);
+  };
+
+  const closeEditModal = () => {
+    setActiveEditForm(null);
+    setSelectedRecord(null);
+    setRecordsList([]);
+    setHasSearched(false);
+  };
+
+  const isPreOp = activeEditForm?.id === "pre-operation";
+
+  return (
+    <>
+      {/* ============================================================
+          FORM CARDS GRID
+      ============================================================ */}
+      <div className="w-full max-w-[1200px] grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {FORMS.map((form) => {
+          const Icon = form.icon;
+          return (
+            <div
+              key={form.id}
+              className="bg-[#383838] border border-[#4a4a4a] rounded-2xl p-6 shadow-[0_8px_20px_rgba(0,0,0,0.3)] flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="p-3 bg-[#2d2d2d] rounded-xl border border-[#4a4a4a]">
+                    <Icon className="w-6 h-6 text-[#ff9100]" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-white uppercase tracking-wide">
+                      {form.title}
+                    </h3>
+                    <p className="text-xs text-gray-400 font-semibold">
+                      {form.code} — Shop {shopId}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-300 mb-6 leading-relaxed">
+                  {form.description}
+                </p>
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActivePdfForm(form)}
+                  className="flex-1 flex items-center justify-center gap-2 bg-[#2d2d2d] hover:bg-gray-900 text-white border border-[#4a4a4a] py-2.5 px-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  <FileDown className="w-4 h-4 text-[#ff9100]" />
+                  Download PDF
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openEditModal(form)}
+                  className="flex-1 flex items-center justify-center gap-2 bg-[#ff9100] hover:bg-orange-600 text-white py-2.5 px-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  Edit Data
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ============================================================
+          SHARED PDF DOWNLOAD MODAL
+      ============================================================ */}
+      {activePdfForm && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl p-6 w-full max-w-md border-2 border-gray-100">
+            <div className="flex justify-between items-center mb-4 pb-2 border-b border-gray-200">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-orange-500" />
+                <h3 className="text-base font-bold text-gray-800 uppercase tracking-wide">
+                  {activePdfForm.title} PDF (Shop-{shopId})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePdfForm(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 mb-6">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                  From Date
+                </label>
+                <input
+                  type="date"
+                  className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
+                  value={pdfFromDate}
+                  onChange={(e) => setPdfFromDate(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                  To Date
+                </label>
+                <input
+                  type="date"
+                  className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
+                  value={pdfToDate}
+                  onChange={(e) => setPdfToDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setActivePdfForm(null)}
+                className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-600 hover:bg-gray-100 rounded"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPdfRange}
+                disabled={isDownloadingPdf}
+                className="flex items-center gap-2 bg-gray-800 hover:bg-gray-900 disabled:bg-gray-400 text-white px-5 py-2 rounded font-bold text-xs uppercase tracking-wider shadow cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                {isDownloadingPdf ? "Downloading..." : "Download PDF"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          SHARED EDIT DATA MODAL
+      ============================================================ */}
+      {activeEditForm && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex justify-between items-center px-6 py-4 bg-gray-900 text-white">
+              <div>
+                <h3 className="text-lg font-black uppercase tracking-wider">
+                  Edit {activeEditForm.title} — Machine Shop {shopId}
+                </h3>
+                <p className="text-xs text-gray-400">
+                  {selectedRecord
+                    ? `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
+                    : "Select Date & Line Code to load submitted records"}
+                </p>
+              </div>
+              <button
+                onClick={closeEditModal}
+                className="text-gray-400 hover:text-white"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto flex-1">
+              {!selectedRecord ? (
+                <>
+                  {/* Step 1: Date & Line Code Filter */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200 items-end">
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                        Date
+                      </label>
+                      <input
+                        type="date"
+                        value={filterDate}
+                        onChange={(e) => setFilterDate(e.target.value)}
+                        className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                        Line Code
+                      </label>
+                      <select
+                        value={filterLineCode}
+                        onChange={(e) => setFilterLineCode(e.target.value)}
+                        className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
+                      >
+                        <option value="">Select Line Code</option>
+                        {lineCodes.map((code) => (
+                          <option key={code} value={code}>
+                            {code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleLoadData}
+                      disabled={isLoadingRecords}
+                      className="flex items-center justify-center gap-2 bg-[#ff9100] hover:bg-orange-600 disabled:bg-gray-400 text-white px-5 py-2.5 rounded font-bold text-xs uppercase tracking-wider shadow cursor-pointer"
+                    >
+                      <Search className="w-4 h-4" />
+                      {isLoadingRecords ? "Loading..." : "Load Data"}
+                    </button>
+                  </div>
+
+                  {/* Step 2: Row-by-Row Machine Preview */}
+                  {hasSearched && !isLoadingRecords && recordsList.length === 0 && (
+                    <div className="text-center py-10 text-gray-500 font-semibold">
+                      No submissions found for Date {filterDate} and Line{" "}
+                      {filterLineCode}.
+                    </div>
+                  )}
+
+                  {recordsList.length > 0 && (
+                    <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                      <table className="w-full text-sm text-left border-collapse">
+                        <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold">
+                          <tr>
+                            <th className="p-3 border-b">Machine No</th>
+                            <th className="p-3 border-b">OP No</th>
+                            <th className="p-3 border-b">Part Name</th>
+                            {isPreOp && (
+                              <th className="p-3 border-b">Submitted At</th>
+                            )}
+                            <th className="p-3 border-b">
+                              {isPreOp ? "Operator" : "Shift Incharge"}
+                            </th>
+                            <th className="p-3 border-b">
+                              {isPreOp ? "Shift Incharge" : "PE Status"}
+                            </th>
+                            <th className="p-3 border-b text-center">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {recordsList.map((rec) => {
+                            const isPeApproved = /^Approved\s*\(/i.test(
+                              rec.peSignature || ""
+                            );
+                            return (
+                              <tr
+                                key={rec.key}
+                                onClick={() => setSelectedRecord(rec)}
+                                className="hover:bg-orange-50 border-b cursor-pointer transition-colors"
+                              >
+                                <td className="p-3 font-bold text-gray-900">
+                                  {rec.machineNo}
+                                </td>
+                                <td className="p-3">{rec.opNo || "-"}</td>
+                                <td className="p-3">{rec.partName || "-"}</td>
+                                {isPreOp && (
+                                  <td className="p-3 text-gray-600">
+                                    {rec.createdAt}
+                                  </td>
+                                )}
+                                <td className="p-3 text-green-700 font-semibold">
+                                  {isPreOp
+                                    ? rec.operatorSignature || "Pending"
+                                    : rec.shiftInchargeSignature || "Pending"}
+                                </td>
+                                <td
+                                  className={`p-3 font-semibold ${
+                                    isPreOp || isPeApproved
+                                      ? "text-green-700"
+                                      : "text-orange-600"
+                                  }`}
+                                >
+                                  {isPreOp
+                                    ? rec.shiftInchargeSignature || "Pending"
+                                    : rec.peSignature || "Pending"}
+                                </td>
+                                <td className="p-3 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedRecord(rec);
+                                    }}
+                                    className="inline-flex items-center gap-1 bg-gray-800 hover:bg-[#ff9100] text-white px-3 py-1.5 rounded text-xs font-bold uppercase"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" /> Edit
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* Step 3: Edit Selected Machine Form */
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRecord(null)}
+                      className="flex items-center gap-1.5 text-xs font-bold uppercase text-gray-600 hover:text-gray-900 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4" /> Back to Machine List
+                    </button>
+
+                    <div className="flex flex-wrap gap-4 text-xs font-bold text-gray-700">
+                      <span>LINE: {selectedRecord.lineCode}</span>
+                      <span>M/C: {selectedRecord.machineNo}</span>
+                      <span>PART: {selectedRecord.partName}</span>
+                    </div>
+                  </div>
+
+                  {/* Editable Header Fields */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                        OP No
+                      </label>
+                      <select
+                        value={selectedRecord.opNo}
+                        onChange={(e) =>
+                          setSelectedRecord((prev) => ({
+                            ...prev,
+                            opNo: e.target.value,
+                          }))
+                        }
+                        className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                      >
+                        <option value="">Select OP</option>
+                        {(isPreOp
+                          ? ["20", "30", "40", "50", "60", "70"]
+                          : ["20", "30", "40", "50"]
+                        ).map((op) => (
+                          <option key={op} value={op}>
+                            {op}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {isPreOp ? (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Operator Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.operatorSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                operatorSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Shift Incharge Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.shiftInchargeSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                shiftInchargeSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Shift Incharge Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.shiftInchargeSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                shiftInchargeSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Product Engineer Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.peSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                peSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Editable Parameters Table */}
+                  <div className="overflow-x-auto">
+                    {isPreOp ? (
+                      <table className="w-full border-collapse border border-gray-800 text-sm text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-12">Sl</th>
+                            <th className="border border-gray-800 p-2 text-left">Parameter</th>
+                            <th className="border border-gray-800 p-2">Specification</th>
+                            <th className="border border-gray-800 p-2 w-24">Condition</th>
+                            <th className="border border-gray-800 p-2 w-40">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item) => {
+                            const meta = PRE_OP_PARAM_META[item.slNo] || {
+                              label: `Param ${item.slNo}`,
+                              specEditable: false,
+                            };
+                            return (
+                              <tr key={item.id}>
+                                <td className="border border-gray-800 p-2 font-medium">
+                                  {item.slNo}
+                                </td>
+                                <td className="border border-gray-800 p-2 text-left font-medium">
+                                  {meta.label}
+                                </td>
+                                <td className="border border-gray-800 p-1">
+                                  {meta.specEditable ? (
+                                    <input
+                                      type="text"
+                                      value={item.specification}
+                                      onChange={(e) =>
+                                        handleItemChange(
+                                          item.id,
+                                          "specification",
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1 px-2 text-sm"
+                                    />
+                                  ) : (
+                                    <span className="text-gray-600">
+                                      {item.specification || "-"}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="border border-gray-800 p-2 bg-gray-50 font-semibold text-gray-600">
+                                  {item.subRow || "-"}
+                                </td>
+                                <td className="border border-gray-800 p-1">
+                                  {[5, 6, 7].includes(item.slNo) ? (
+                                    <select
+                                      value={item.value}
+                                      onChange={(e) =>
+                                        handleItemChange(item.id, "value", e.target.value)
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1"
+                                    >
+                                      <option value=""></option>
+                                      <option value="MIN">MIN</option>
+                                      <option value="MID">MID</option>
+                                      <option value="MAX">MAX</option>
+                                    </select>
+                                  ) : [4, 10, 11, 12].includes(item.slNo) ? (
+                                    <select
+                                      value={item.value}
+                                      onChange={(e) =>
+                                        handleItemChange(item.id, "value", e.target.value)
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1"
+                                    >
+                                      <option value=""></option>
+                                      <option value="OK">OK</option>
+                                      <option value="NOT OK">NOT OK</option>
+                                    </select>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={item.value}
+                                      onChange={(e) =>
+                                        handleItemChange(item.id, "value", e.target.value)
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1 px-2"
+                                    />
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="w-full border-collapse border border-gray-800 text-sm text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-12">Sl</th>
+                            <th className="border border-gray-800 p-2 text-left">
+                              Checking Parameters
+                            </th>
+                            <th className="border border-gray-800 p-2 text-left">
+                              Specification
+                            </th>
+                            <th className="border border-gray-800 p-2 w-36">
+                              Check Method
+                            </th>
+                            <th className="border border-gray-800 p-2 w-36">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">
+                                {item.slNo}
+                              </td>
+                              <td className="border border-gray-800 p-2 text-left font-medium">
+                                {item.parameterName}
+                              </td>
+                              <td className="border border-gray-800 p-2 text-left text-gray-700 whitespace-pre-line">
+                                {item.specification}
+                              </td>
+                              <td className="border border-gray-800 p-2 text-gray-700">
+                                {item.checkMethod}
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.value}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "value", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1.5 font-bold"
+                                >
+                                  <option value=""></option>
+                                  <option value="OK">OK</option>
+                                  <option value="NOT OK">NOT OK</option>
+                                </select>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end gap-3 mt-6">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRecord(null)}
+                      className="px-5 py-2.5 text-xs font-bold uppercase text-gray-600 hover:bg-gray-100 rounded"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleUpdateRecord}
+                      disabled={isUpdating}
+                      className="flex items-center gap-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white px-6 py-2.5 rounded font-bold text-xs uppercase tracking-wider shadow cursor-pointer"
+                    >
+                      <Save className="w-4 h-4" />
+                      {isUpdating ? "Updating..." : "Update Record"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default FormEditor;

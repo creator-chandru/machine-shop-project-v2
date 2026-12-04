@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { FileDown } from 'lucide-react';
 import Header from '../components/Header';
 
@@ -52,6 +53,9 @@ const Toast = ({ toast }) => {
 };
 
 const OperatorAllotment = () => {
+    const { shopId } = useParams();
+    const actualShopId = shopId || '3';
+
     const [form, setForm] = useState(initialForm);
     const [lineCodes, setLineCodes] = useState([]);
     const [productEngineers, setProductEngineers] = useState([]);
@@ -75,7 +79,7 @@ const OperatorAllotment = () => {
     // clear pending toast timer on unmount
     useEffect(() => () => toastTimer.current && clearTimeout(toastTimer.current), []);
 
-    // ---------- Dropdown master data ----------
+// ---------- Dropdown master data ----------
     useEffect(() => {
         const controller = new AbortController();
 
@@ -84,7 +88,10 @@ const OperatorAllotment = () => {
                 setLoading(true);
                 const opts = { headers: { Accept: 'application/json' }, signal: controller.signal };
 
-                const lineResponse = await fetch(`${API_BASE}/api/operator-allotment/lines`, opts);
+                const lineResponse = await fetch(
+                    `${API_BASE}/api/operator-allotment/lines?shopId=${encodeURIComponent(actualShopId)}`,
+                    opts
+                );
                 if (!lineResponse.ok) throw new Error(await readError(lineResponse, 'Failed to fetch Line Codes'));
                 const lineData = await lineResponse.json();
                 const rawLines = lineData.lines || lineData.lineCodes || [];
@@ -107,7 +114,7 @@ const OperatorAllotment = () => {
 
         loadMasterData();
         return () => controller.abort();
-    }, []);
+    }, [actualShopId]);
 
     // ---------- QF value (resolved on the server so UI and PDF always match) ----------
     useEffect(() => {

@@ -1291,12 +1291,13 @@ const Hof = () => {
         </div>
       </div>
 
-      {/* Add Part Set Modal */}
-      <AddPartSetModal
-        isOpen={isAddPartSetOpen}
-        onClose={() => setIsAddPartSetOpen(false)}
-        defaultShopId={shopId || "3"}
-      />
+      <div className="text-gray-900">
+        <AddPartSetModal
+          isOpen={isAddPartSetOpen}
+          onClose={() => setIsAddPartSetOpen(false)}
+          defaultShopId={shopId || "3"}
+        />
+      </div>
 
       {/* QF MANAGER MODAL */}
       {isQfManagerOpen && (

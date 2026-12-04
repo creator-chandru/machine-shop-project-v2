@@ -9,6 +9,8 @@ const {
   getPendingLevel1Reports,
   signLevel1PE,
   generateLevel1Report,
+  getLevel1RecordsByDateAndLine,
+  updateLevel1Record
 } = require("../controllers/Level1MaintenanceController");
 
 // ============================================================
@@ -63,6 +65,16 @@ router.post(
 router.get(
   "/level1-maintenance-checklist/report",
   generateLevel1Report
+);
+
+router.get(
+  "/level1-maintenance-checklist/admin/records",
+  getLevel1RecordsByDateAndLine
+);
+
+router.put(
+  "/level1-maintenance-checklist/admin/update",
+  updateLevel1Record
 );
 
 module.exports = router;

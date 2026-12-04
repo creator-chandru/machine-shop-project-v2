@@ -85,18 +85,36 @@ const pickQfValue = (history, targetIso) => {
   return history[history.length - 1].qfValue || DEFAULT_QF_VALUE;
 };
 
+const getDetailsTableName = (shopId) => {
+  const validTables = {
+    1: 'dbo.MachineShop1Details',
+    2: 'dbo.MachineShop2Details',
+    3: 'dbo.MachineShop3Details',
+    4: 'dbo.MachineShop4Details',
+    5: 'dbo.MachineShop5Details'
+  };
+  return validTables[parseInt(shopId, 10)] || null;
+};
+
 // ============================================================
-// GET LINE CODES
+// GET LINE CODES (SHOPS 1 TO 5)
 // ============================================================
 const getOperatorAllotmentLines = async (req, res) => {
   try {
-    const result = await sql.query`
+    const shopId = req.query.shopId || req.params.shopId || '3';
+    const tableName = getDetailsTableName(shopId);
+
+    if (!tableName) {
+      return res.status(400).json({ error: 'Invalid shopId. Must be between 1 and 5.' });
+    }
+
+    const result = await sql.query(`
       SELECT DISTINCT LTRIM(RTRIM(lineCode)) AS lineCode
-      FROM dbo.MachineShop3Details
+      FROM ${tableName}
       WHERE lineCode IS NOT NULL
         AND LTRIM(RTRIM(lineCode)) <> ''
       ORDER BY LTRIM(RTRIM(lineCode)) ASC
-    `;
+    `);
 
     const lineCodes = result.recordset.map((row) => row.lineCode);
     return res.status(200).json({ lines: lineCodes, lineCodes });

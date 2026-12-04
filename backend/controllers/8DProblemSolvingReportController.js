@@ -24,37 +24,42 @@ const extractTargetUser = (req) => {
   return String(raw).trim();
 };
 
+const getPartSetsTableName = (shopId) => {
+  const validTables = {
+    1: 'M1PartSets',
+    2: 'M2PartSets',
+    3: 'M3PartSets',
+    4: 'M4PartSets',
+    5: 'M5PartSets'
+  };
+  return validTables[parseInt(shopId, 10)] || null;
+};
+
 // ============================================================
-// 0. GET PART SETS FROM M3PartSets
+// 0. GET PART SETS DYNAMICALLY (SHOPS 1 TO 5)
 // ============================================================
 const getPartSets = async (req, res) => {
-  try {
-    const result = await sql.query(`
-      SELECT 
-        Id,
-        PartNo,
-        PartName
-      FROM M3PartSets
-      ORDER BY Id ASC
-    `);
+  const shopId = req.query.shopId || req.params.shopId || '3';
+  const tableName = getPartSetsTableName(shopId);
 
-    return res.status(200).json(result.recordset);
+  if (!tableName) {
+    return res.status(400).json({ error: 'Invalid shopId. Must be between 1 and 5.' });
+  }
+
+  try {
+    const result = await sql.query(`SELECT * FROM ${tableName} ORDER BY 1 ASC`);
+    const mapped = result.recordset.map((r) => {
+      const keys = Object.keys(r);
+      return {
+        Id: r.Id || r.id || r[keys[0]],
+        PartNo: r.PartNo || r.partNo || r.partId || r.idSet || r[keys[1]],
+        PartName: r.PartName || r.partName || r.partSet || r[keys[2]]
+      };
+    });
+    return res.status(200).json(mapped);
   } catch (err) {
-    try {
-      const fallbackResult = await sql.query(`SELECT * FROM M3PartSets ORDER BY 1 ASC`);
-      const mapped = fallbackResult.recordset.map((r) => {
-        const keys = Object.keys(r);
-        return {
-          Id: r.Id || r.id || r[keys[0]],
-          PartNo: r.PartNo || r.partNo || r.idSet || r[keys[1]],
-          PartName: r.PartName || r.partName || r.partSet || r[keys[2]]
-        };
-      });
-      return res.status(200).json(mapped);
-    } catch (fallbackErr) {
-      console.error('Error fetching M3PartSets:', fallbackErr);
-      return res.status(500).json({ error: 'Failed to fetch part sets from M3PartSets' });
-    }
+    console.error(`Error fetching ${tableName}:`, err);
+    return res.status(500).json({ error: `Failed to fetch part sets from ${tableName}` });
   }
 };
 

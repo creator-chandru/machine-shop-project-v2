@@ -18,24 +18,35 @@ const getProductEngineers = async (req, res) => {
     }
 };
 
+const getPartSetsTableName = (shopId) => {
+    const validTables = {
+        1: 'M1PartSets',
+        2: 'M2PartSets',
+        3: 'M3PartSets',
+        4: 'M4PartSets',
+        5: 'M5PartSets'
+    };
+    return validTables[parseInt(shopId, 10)] || null;
+};
+
 /*
 ============================================================
-GET PART NAMES
+GET PART NAMES (SHOPS 1 TO 5)
 ============================================================
 */
 const getPartNames = async (req, res) => {
     try {
         const { shopId } = req.params;
-        const machineShop = parseInt(shopId, 10);
+        const tableName = getPartSetsTableName(shopId);
 
-        if (Number.isNaN(machineShop)) {
-            return res.status(400).json({ message: 'Invalid shopId' });
+        if (!tableName) {
+            return res.status(400).json({ message: 'Invalid shopId. Must be between 1 and 5.' });
         }
 
         const pool = await sql.connect();
         const result = await pool.request().query(`
             SELECT DISTINCT partName
-            FROM M3PartSets
+            FROM ${tableName}
             WHERE partName IS NOT NULL
               AND LTRIM(RTRIM(partName)) <> ''
             ORDER BY partName ASC

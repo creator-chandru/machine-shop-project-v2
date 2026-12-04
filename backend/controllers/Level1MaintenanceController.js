@@ -1145,6 +1145,144 @@ const generateLevel1Report = async (req, res) => {
 };
 
 // ============================================================
+// ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getLevel1RecordsByDateAndLine = async (req, res) => {
+  const { shopId, date, lineCode } = req.query;
+
+  if (!shopId || !date || !lineCode) {
+    return res.status(400).json({
+      error: "shopId, date, and lineCode are required.",
+    });
+  }
+
+  try {
+    const cleanDate = String(date).split("T")[0];
+    const request = new sql.Request();
+    request.input("machineShop", sql.Int, parseInt(shopId, 10));
+    request.input("lineCode", sql.NVarChar(50), lineCode);
+    request.input("checklistDate", sql.Date, cleanDate);
+
+    const result = await request.query(`
+      SELECT
+        id,
+        machineShop,
+        lineCode,
+        partName,
+        partNo,
+        machineNo,
+        opNo,
+        FORMAT(checklistDate, 'yyyy-MM-dd') AS checklistDate,
+        slNo,
+        parameterName,
+        specification,
+        checkMethod,
+        value,
+        shiftInchargeSignature,
+        peSignature
+      FROM Level1MaintenanceChecksheet
+      WHERE machineShop = @machineShop
+        AND lineCode = @lineCode
+        AND CONVERT(date, checklistDate) = @checklistDate
+      ORDER BY machineNo ASC, slNo ASC, id ASC
+    `);
+
+    const rows = result.recordset;
+    if (!rows || rows.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    // Group by machineNo so each machine submission is one row
+    const groupedMap = new Map();
+    rows.forEach((r) => {
+      const key = `${r.machineNo}_${r.checklistDate}`;
+      if (!groupedMap.has(key)) {
+        groupedMap.set(key, {
+          key,
+          machineShop: r.machineShop,
+          lineCode: r.lineCode,
+          partName: r.partName || "",
+          partNo: r.partNo || "",
+          machineNo: r.machineNo,
+          opNo: r.opNo || "",
+          checklistDate: r.checklistDate,
+          shiftInchargeSignature: r.shiftInchargeSignature || "",
+          peSignature: r.peSignature || "",
+          items: [],
+        });
+      }
+
+      groupedMap.get(key).items.push({
+        id: r.id,
+        slNo: r.slNo,
+        parameterName: r.parameterName || "",
+        specification: r.specification || "",
+        checkMethod: r.checkMethod || "",
+        value: r.value || "",
+      });
+    });
+
+    return res.status(200).json(Array.from(groupedMap.values()));
+  } catch (err) {
+    console.error("Error fetching admin Level 1 records:", err);
+    return res.status(500).json({ error: "Failed to fetch records." });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE EXISTING LEVEL 1 MAINTENANCE SUBMISSION
+// ============================================================
+const updateLevel1Record = async (req, res) => {
+  const { opNo, shiftInchargeSignature, peSignature, items } = req.body;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: "No items provided for update." });
+  }
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items) {
+      await transaction
+        .request()
+        .input("id", sql.Int, item.id)
+        .input("opNo", sql.NVarChar(50), opNo || "")
+        .input("value", sql.NVarChar(100), item.value || "")
+        .input(
+          "shiftInchargeSignature",
+          sql.NVarChar(100),
+          shiftInchargeSignature || ""
+        )
+        .input("peSignature", sql.NVarChar(100), peSignature || "")
+        .query(`
+          UPDATE Level1MaintenanceChecksheet
+          SET
+            opNo = @opNo,
+            value = @value,
+            shiftInchargeSignature = @shiftInchargeSignature,
+            peSignature = @peSignature
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res
+      .status(200)
+      .json({ message: "Level 1 checklist updated successfully." });
+  } catch (err) {
+    console.error("Error updating Level 1 checklist:", err);
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (e) {}
+    }
+    return res.status(500).json({ error: "Failed to update checklist." });
+  }
+};
+
+// ============================================================
 // EXPORTS
 // ============================================================
 
@@ -1155,4 +1293,6 @@ module.exports = {
   getPendingLevel1Reports,
   signLevel1PE,
   generateLevel1Report,
+  getLevel1RecordsByDateAndLine,
+  updateLevel1Record
 };

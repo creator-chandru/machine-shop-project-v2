@@ -3,10 +3,29 @@ const PDFDocument = require("pdfkit");
 const fs = require('fs');
 const path = require('path');
 
+// Helper to safely resolve the table name for Machine Shops 1 to 5
+const getDetailsTableName = (shopId) => {
+  const validShops = {
+    1: 'MachineShop1Details',
+    2: 'MachineShop2Details',
+    3: 'MachineShop3Details',
+    4: 'MachineShop4Details',
+    5: 'MachineShop5Details',
+  };
+  return validShops[parseInt(shopId, 10)] || null;
+};
+
 // ============================================================
-// GET ALL MACHINE SHOP 3 DETAILS
+// GET ALL MACHINE SHOP DETAILS (SHOPS 1 TO 5)
 // ============================================================
-const getMachineShop3Details = async (req, res) => {
+const getMachineShopDetails = async (req, res) => {
+  const { shopId } = req.params;
+  const tableName = getDetailsTableName(shopId);
+
+  if (!tableName) {
+    return res.status(400).json({ error: 'Invalid shopId. Must be between 1 and 5.' });
+  }
+
   try {
     const result = await sql.query(`
       SELECT
@@ -16,7 +35,7 @@ const getMachineShop3Details = async (req, res) => {
         partNo,
         machineNo,
         machineType
-      FROM MachineShop3Details
+      FROM ${tableName}
       ORDER BY
         lineCode,
         partName,
@@ -26,16 +45,22 @@ const getMachineShop3Details = async (req, res) => {
 
     res.status(200).json(result.recordset);
   } catch (err) {
-    console.error('Error fetching Machine Shop 3 details:', err);
-    res.status(500).json({ error: 'Failed to fetch Machine Shop 3 details' });
+    console.error(`Error fetching ${tableName}:`, err);
+    res.status(500).json({ error: `Failed to fetch Machine Shop ${shopId} details` });
   }
 };
 
 // ============================================================
-// GET MACHINE SHOP 3 DETAILS FOR ONE LINE CODE
+// GET MACHINE SHOP DETAILS FOR ONE LINE CODE (SHOPS 1 TO 5)
 // ============================================================
-const getMachineShop3LineDetails = async (req, res) => {
-  const { lineCode } = req.params;
+const getMachineShopLineDetails = async (req, res) => {
+  const { shopId, lineCode } = req.params;
+  const tableName = getDetailsTableName(shopId);
+
+  if (!tableName) {
+    return res.status(400).json({ error: 'Invalid shopId. Must be between 1 and 5.' });
+  }
+
   try {
     const result = await sql
       .request()
@@ -48,7 +73,7 @@ const getMachineShop3LineDetails = async (req, res) => {
           partNo,
           machineNo,
           machineType
-        FROM MachineShop3Details
+        FROM ${tableName}
         WHERE lineCode = @lineCode
         ORDER BY
           partName,
@@ -58,7 +83,7 @@ const getMachineShop3LineDetails = async (req, res) => {
 
     res.status(200).json(result.recordset);
   } catch (err) {
-    console.error('Error fetching line details:', err);
+    console.error(`Error fetching line details from ${tableName}:`, err);
     res.status(500).json({ error: 'Failed to fetch line details' });
   }
 };
@@ -438,32 +463,55 @@ const generatePreOperationReport = async (req, res) => {
       }
 
       // 1. Header Box
-      const headerH = 34;
+      const rightWidth = 180; // Slightly wider for long part names
+      const rightX = startX + totalWidth - rightWidth;
+      const rightTextWidth = rightWidth - 8;
+
+      const partText = `PART: ${String(first.partName || '-')}`;
+      const partNoText = `PART NO: ${first.partNo || '-'}`;
+      const dateText = `DATE: ${displayDate}`;
+
+      // Measure actual wrapped heights so nothing overlaps or gets cut off
+      doc.font("Helvetica-Bold").fontSize(6);
+      const partH = doc.heightOfString(partText, { width: rightTextWidth });
+      doc.font("Helvetica").fontSize(6);
+      const partNoH = doc.heightOfString(partNoText, { width: rightTextWidth });
+      const dateH = doc.heightOfString(dateText, { width: rightTextWidth });
+
+      const headerH = Math.max(34, partH + partNoH + dateH + 10);
+
       doc.lineWidth(0.8).strokeColor('black');
       doc.rect(startX, blockStartY, 80, headerH).stroke();
 
       const logoPath = path.join(__dirname, 'logo.jpg');
       if (fs.existsSync(logoPath)) {
-        doc.image(logoPath, startX + 5, blockStartY + 4, { width: 70, height: 25 });
+        doc.image(logoPath, startX + 5, blockStartY + (headerH - 25) / 2, { width: 70, height: 25 });
       } else {
-        doc.font("Helvetica-Bold").fontSize(8.5).fillColor('black').text("SAKTHI\nAUTO", startX, blockStartY + 7, { width: 80, align: "center" });
+        doc.font("Helvetica-Bold").fontSize(8.5).fillColor('black')
+           .text("SAKTHI\nAUTO", startX, blockStartY + (headerH - 20) / 2, { width: 80, align: "center" });
       }
 
-      const midWidth = totalWidth - 235;
+      const midWidth = totalWidth - 80 - rightWidth;
       doc.rect(startX + 80, blockStartY, midWidth, headerH).stroke();
       doc.font("Helvetica-Bold").fontSize(8).fillColor('black')
          .text("CHECK LIST FOR PRE OPERATION AND PROCESS PARAMETERS", startX + 85, blockStartY + 5, { width: midWidth - 10, align: "center" });
       doc.font("Helvetica").fontSize(6.5).fillColor('black')
-         .text(`LINE: ${first.lineCode}   |   M/C NO: ${first.machineNo}   |   OP: ${first.opNo || '-'}`, startX + 85, blockStartY + 20, { width: midWidth - 10, align: "center" });
+         .text(`LINE: ${first.lineCode}   |   M/C NO: ${first.machineNo}   |   OP: ${first.opNo || '-'}`, startX + 85, blockStartY + headerH - 13, { width: midWidth - 10, align: "center" });
 
-      const rightWidth = 155;
-      doc.rect(startX + totalWidth - rightWidth, blockStartY, rightWidth, headerH).stroke();
-      doc.font("Helvetica-Bold").fontSize(6.5).fillColor('black')
-         .text(`PART: ${String(first.partName || '-').substring(0, 30)}`, startX + totalWidth - rightWidth + 4, blockStartY + 4, { width: rightWidth - 8 });
-      doc.font("Helvetica").fontSize(6.5).fillColor('black')
-         .text(`PART NO: ${first.partNo || '-'}`, startX + totalWidth - rightWidth + 4, blockStartY + 14, { width: rightWidth - 8 });
-      doc.font("Helvetica").fontSize(6.5).fillColor('black')
-         .text(`DATE: ${displayDate}`, startX + totalWidth - rightWidth + 4, blockStartY + 24, { width: rightWidth - 8 });
+      // Right Box (Dynamic Y positions for Part, Part No, Date)
+      doc.rect(rightX, blockStartY, rightWidth, headerH).stroke();
+      let rightY = blockStartY + 3;
+
+      doc.font("Helvetica-Bold").fontSize(6).fillColor('black')
+         .text(partText, rightX + 4, rightY, { width: rightTextWidth });
+      rightY += partH + 2;
+
+      doc.font("Helvetica").fontSize(6).fillColor('black')
+         .text(partNoText, rightX + 4, rightY, { width: rightTextWidth });
+      rightY += partNoH + 2;
+
+      doc.font("Helvetica").fontSize(6).fillColor('black')
+         .text(dateText, rightX + 4, rightY, { width: rightTextWidth });
 
       // 2. Table Header
       let currentY = blockStartY + headerH + 3; // explicitly scoped currentY definition
@@ -604,12 +652,133 @@ const getPreOperationQfHistory = async (req, res) => {
   }
 };
 
+
+// ============================================================
+// ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getPreOperationRecordsByDateAndLine = async (req, res) => {
+  const { shopId, date, lineCode } = req.query;
+
+  if (!shopId || !date || !lineCode) {
+    return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+  }
+
+  try {
+    const cleanDate = String(date).split('T')[0];
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('lineCode', sql.NVarChar(50), lineCode);
+    request.input('checklistDate', sql.NVarChar(50), cleanDate);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, lineCode, partName, partNo, machineNo, opNo,
+        FORMAT(checklistDate, 'yyyy-MM-dd') AS checklistDate,
+        FORMAT(createdAt, 'yyyy-MM-dd HH:mm:ss') AS createdTimeFormatted,
+        slNo, specification, subRow, value,
+        operatorSignature, shiftInchargeSignature
+      FROM PreOperationChecklist
+      WHERE machineShop = @machineShop
+        AND lineCode = @lineCode
+        AND CONVERT(date, checklistDate) = CONVERT(date, @checklistDate)
+      ORDER BY createdAt DESC, machineNo ASC, slNo ASC, id ASC
+    `);
+
+    const rows = result.recordset;
+    if (!rows || rows.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    // Group by machineNo + createdTimeFormatted so each submission is one row
+    const groupedMap = new Map();
+    rows.forEach((r) => {
+      const key = `${r.machineNo}_${r.createdTimeFormatted}`;
+      if (!groupedMap.has(key)) {
+        groupedMap.set(key, {
+          key,
+          machineShop: r.machineShop,
+          lineCode: r.lineCode,
+          partName: r.partName || '',
+          partNo: r.partNo || '',
+          machineNo: r.machineNo,
+          opNo: r.opNo || '',
+          checklistDate: r.checklistDate,
+          createdAt: r.createdTimeFormatted,
+          operatorSignature: r.operatorSignature || '',
+          shiftInchargeSignature: r.shiftInchargeSignature || '',
+          items: []
+        });
+      }
+      groupedMap.get(key).items.push({
+        id: r.id,
+        slNo: r.slNo,
+        specification: r.specification || '',
+        subRow: r.subRow || null,
+        value: r.value || ''
+      });
+    });
+
+    res.status(200).json(Array.from(groupedMap.values()));
+  } catch (err) {
+    console.error('Error fetching admin pre-operation records:', err);
+    res.status(500).json({ error: 'Failed to fetch records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE EXISTING PRE-OPERATION SUBMISSION
+// ============================================================
+const updatePreOperationRecord = async (req, res) => {
+  const { opNo, operatorSignature, shiftInchargeSignature, items } = req.body;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'No items provided for update' });
+  }
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items) {
+      await transaction.request()
+        .input('id', sql.Int, item.id)
+        .input('opNo', sql.NVarChar(50), opNo || '')
+        .input('specification', sql.NVarChar(200), item.specification || '')
+        .input('value', sql.NVarChar(100), item.value || '')
+        .input('operatorSignature', sql.NVarChar(100), operatorSignature || '')
+        .input('shiftInchargeSignature', sql.NVarChar(100), shiftInchargeSignature || '')
+        .query(`
+          UPDATE PreOperationChecklist
+          SET
+            opNo = @opNo,
+            specification = @specification,
+            value = @value,
+            operatorSignature = @operatorSignature,
+            shiftInchargeSignature = @shiftInchargeSignature
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    res.status(200).json({ message: 'Checklist updated successfully' });
+  } catch (err) {
+    console.error('Error updating pre-operation checklist:', err);
+    if (transaction) {
+      try { await transaction.rollback(); } catch (e) {}
+    }
+    res.status(500).json({ error: 'Failed to update checklist' });
+  }
+};
+
 module.exports = {
-  getMachineShop3Details,
-  getMachineShop3LineDetails,
+  getMachineShopDetails,
+  getMachineShopLineDetails,
   savePreOperationChecklist,
   getLatestMachineParams,
   getPreOperationRecord,
   generatePreOperationReport,
-  getPreOperationQfHistory // ✅ Export the new function
+  getPreOperationQfHistory,
+  getPreOperationRecordsByDateAndLine,
+  updatePreOperationRecord
 };

@@ -55,6 +55,332 @@ const ROLE_LABELS = {
     hof: "HOF"
 };
 
+// ============================================================
+// Helpers
+// ============================================================
+
+// Read the first non-empty value from a row, trying several possible column names
+const pick = (row, candidates) => {
+    if (!row) return "";
+    const keys = Object.keys(row);
+    for (const cand of candidates) {
+        const k = keys.find((x) => x.toLowerCase() === cand.toLowerCase());
+        if (k && row[k] !== null && row[k] !== undefined && String(row[k]).trim() !== "") {
+            return row[k];
+        }
+    }
+    return "";
+};
+
+// Normalise one database row into the fields the cards need
+const normalise = (row) => ({
+    id: pick(row, ["id"]),
+    lineCode: pick(row, ["lineCode", "lineNo", "lineName", "line", "line_code"]),
+    shift: pick(row, ["shift", "shiftName", "shiftNo"]),
+    partName: pick(row, ["partName", "part_name", "partDescription", "part"]),
+    partNo: pick(row, ["partNo", "partNumber", "part_no"]),
+    produced: pick(row, ["totalProduced", "producedQty", "quantityProduced", "produced", "productionQty"]),
+    rejected: pick(row, ["totalRejected", "rejectedQty", "quantityRejected", "rejected", "rejectionQty"]),
+    machineShop: pick(row, ["machineShop", "shopId", "machine_shop"]),
+    machineNo: pick(row, ["machineNo", "mcNo"]),
+    event: pick(row, ["event", "eventName", "eventDescription"]),
+    customer: pick(row, ["customer", "customerName"]),
+    operationNo: pick(row, ["operationNo", "operation", "opNo"]),
+    employeeCode: pick(row, ["employeeCode", "empCode", "empNo", "employeeNo"]),
+    employeeName: pick(row, ["employeeName", "empName", "operatorName", "name"])
+});
+
+const q = (v) => encodeURIComponent(v === undefined || v === null ? "" : String(v));
+
+// ============================================================
+// PdfFrame: loads a protected PDF WITH the login token
+// (an <iframe src> cannot send an Authorization header, so we
+//  fetch it ourselves and show it from a blob URL)
+// ============================================================
+const PdfFrame = ({ url, title }) => {
+    const [src, setSrc] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+
+    useEffect(() => {
+        let objectUrl = null;
+        let cancelled = false;
+        const controller = new AbortController();
+
+        const load = async () => {
+            setLoading(true);
+            setError("");
+            setSrc(null);
+            try {
+                const token = localStorage.getItem("token");
+                const res = await fetch(url, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    signal: controller.signal
+                });
+
+                if (!res.ok) {
+                    let msg = `Server returned ${res.status}`;
+                    try {
+                        const text = await res.text();
+                        try {
+                            const j = JSON.parse(text);
+                            msg = j.error || j.message || msg;
+                        } catch (_) {
+                            if (text) msg = text.slice(0, 200);
+                        }
+                    } catch (_) {}
+                    throw new Error(msg);
+                }
+
+                const blob = await res.blob();
+                const type = blob.type || "";
+
+                // A 200 response that is really a JSON error message
+                if (type.includes("json")) {
+                    const text = await blob.text();
+                    let msg = "Report could not be generated";
+                    try {
+                        const j = JSON.parse(text);
+                        msg = j.error || j.message || msg;
+                    } catch (_) {}
+                    throw new Error(msg);
+                }
+
+                const finalBlob = type ? blob : new Blob([blob], { type: "application/pdf" });
+                objectUrl = URL.createObjectURL(finalBlob);
+                if (!cancelled) setSrc(objectUrl);
+            } catch (err) {
+                if (err.name !== "AbortError" && !cancelled) {
+                    setError(err.message || "Failed to load report");
+                }
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+
+        load();
+
+        return () => {
+            cancelled = true;
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [url]);
+
+    if (loading) {
+        return (
+            <div className="flex items-center justify-center h-[200px] gap-2 text-sm font-semibold text-gray-500">
+                <Loader className="w-4 h-4 animate-spin text-cyan-600" />
+                Loading report...
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="m-4 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs">
+                <div className="font-black uppercase mb-1">Could not load this report</div>
+                <div>{error}</div>
+            </div>
+        );
+    }
+
+    return <iframe title={title} src={src} className="w-full h-[650px] border-0" />;
+};
+
+// ============================================================
+// FormCard: dark header + protected PDF viewer
+// ============================================================
+const FormCard = ({ title, subtitle, pdfUrl, frameTitle }) => (
+    <div className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
+        <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+                <FileText className="w-4 h-4 text-cyan-400" />
+                <div>
+                    <h3 className="text-sm font-bold">{title}</h3>
+                    {subtitle && <p className="text-xs text-gray-300">{subtitle}</p>}
+                </div>
+            </div>
+            <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
+                Read-Only
+            </span>
+        </div>
+        <PdfFrame url={pdfUrl} title={frameTitle} />
+    </div>
+);
+
+// ============================================================
+// One entry per form type. Add / change report URLs here only.
+// ============================================================
+const FORM_SECTIONS = [
+    {
+        key: "dailyProduction",
+        prefix: "dpr",
+        title: (f) => `Daily Production Report — Line ${f.lineCode || "-"} | Shift ${f.shift || "-"}`,
+        subtitle: (f) =>
+            `Part: ${f.partName || "-"} (${f.partNo || "-"}) | Produced: ${f.produced !== "" ? f.produced : "-"} | Rejected: ${f.rejected !== "" ? f.rejected : "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/daily-production-report/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}&shift=${q(f.shift)}`
+    },
+    {
+        key: "significantEvents",
+        prefix: "sig",
+        title: (f) => `Significant Event Record — Line ${f.lineCode || "-"} | Shift ${f.shift || "-"}`,
+        subtitle: (f) => `Part: ${f.partName || "-"} | Event: ${f.event || "-"}`,
+        url: (f, ctx) =>
+            `${SIG_API_URL}/api/significant-event-report?lineCode=${q(f.lineCode)}&mcNo=${q(f.machineNo)}&date=${q(ctx.date)}&shift=${q(f.shift)}`
+    },
+    {
+        key: "eightDReports",
+        prefix: "8d",
+        title: (f) => `8D Problem Solving Report — ${f.partNo || "-"} | ${f.customer || "-"}`,
+        subtitle: (f) => `Shift: ${f.shift || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/8d-report/pdf?shopId=${q(f.machineShop || ctx.shopId)}&date=${q(ctx.date)}&shift=${q(f.shift)}&partNo=${q(f.partNo)}&customer=${q(f.customer)}`
+    },
+    {
+        key: "jobSetupVerifications",
+        prefix: "job",
+        title: (f) => `Job Setup Verification — ${f.partName || "-"} (Op ${f.operationNo || "-"})`,
+        subtitle: (f) => `Shift: ${f.shift || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/job-setup-verification/report?partName=${q(f.partName)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}&shift=${q(f.shift)}&operationNo=${q(f.operationNo)}`
+    },
+    {
+        key: "operatorObservations",
+        prefix: "obs",
+        title: (f) => `Operator Observation Sheet — ${f.employeeName || "-"} (${f.employeeCode || "-"})`,
+        subtitle: () => "",
+        url: (f, ctx) =>
+            `${API_URL}/api/operator-observation-sheet/report?machineShop=${q(f.machineShop || ctx.shopId)}&employeeCode=${q(f.employeeCode)}&testDate=${q(ctx.date)}`
+    },
+    {
+        key: "lpaBottomLevel",
+        prefix: "lpa",
+        title: (f) => `LPA Bottom Level — Line ${f.lineCode || "-"}`,
+        subtitle: () => "",
+        url: (f, ctx) =>
+            `${API_URL}/api/lpa-bottom/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    }
+    ,
+    {
+        key: "airGapSensor",
+        prefix: "air",
+        title: (f) => `Air Gap Sensor Check Sheet — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `Part: ${f.partName || "-"} (${f.partNo || "-"})`,
+        url: (f, ctx) =>
+            `${API_URL}/api/air-gap-sensor/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "toolChange",
+        prefix: "tcr",
+        title: (f) => `Tool Change Record — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `Part: ${f.partName || "-"} | M/C: ${f.machineNo || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/tool-change-record/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "breakdownIntimation",
+        prefix: "bdr",
+        title: (f) => `Breakdown Intimation Report — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `M/C: ${f.machineNo || "-"} | Shift: ${f.shift || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/breakdown-intimation-report/report?date=${q(ctx.date)}&lineCode=${q(f.lineCode)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "competencyEvaluation",
+        prefix: "cef",
+        title: (f) => `Competency Evaluation Form — ${f.employeeName || "-"} (${f.employeeCode || "-"})`,
+        subtitle: (f) => `Line: ${f.lineCode || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/competency-evaluation-form/report?date=${q(ctx.date)}&employeeNo=${q(f.employeeCode)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "competencyExam",
+        prefix: "cex",
+        title: (f) => `Competency Qualification Exam — ${f.employeeName || "-"} (${f.employeeCode || "-"})`,
+        subtitle: (f) => `Line: ${f.lineCode || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/competency-exam/report?employeeNo=${q(f.employeeCode)}&examDate=${q(ctx.date)}&line=${q(f.lineCode)}`
+    },
+    {
+        key: "correctiveAction",
+        prefix: "car",
+        title: (f, ctx) => `Corrective Action Register — Machine Shop ${f.machineShop || ctx.shopId}`,
+        subtitle: (f, ctx) => `All entries for ${ctx.date}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/corrective-action-register/report?shopId=${q(f.machineShop || ctx.shopId)}&date=${q(ctx.date)}`
+    },
+    {
+        key: "idleTime",
+        prefix: "idle",
+        title: (f) => `Daily Production & Idle Time — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `Part: ${f.partName || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/daily-production-idle-time/report?date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}&lineCode=${q(f.lineCode)}`
+    },
+    {
+        key: "errorProofing",
+        prefix: "epc",
+        title: (f, ctx) => `Error Proofing Check Sheet — ${ctx.date}`,
+        subtitle: () => "All lines for this date",
+        url: (f, ctx) =>
+            `${API_URL}/api/error-proofing-checksheet/report?fromDate=${q(ctx.date)}&toDate=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "fourMChange",
+        prefix: "fourm",
+        title: (f, ctx) => `4M Change Monitoring Check Sheet — ${ctx.date}`,
+        subtitle: () => "All entries for this date",
+        url: (f, ctx) =>
+            `${API_URL}/api/four-m-change-monitoring/report?fromDate=${q(ctx.date)}&toDate=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "preOperation",
+        prefix: "preop",
+        title: (f, ctx) => `Pre-Operation Checklist — ${ctx.date}`,
+        subtitle: () => "All entries for this date",
+        url: (f, ctx) =>
+            `${API_URL}/api/pre-operation-checklist/report?fromDate=${q(ctx.date)}&toDate=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    }
+    ,
+    {
+        key: "operatorObservationPlan",
+        prefix: "oop",
+        title: (f) => `Operator Observation Plan — ${f.employeeName || "-"} (${f.employeeCode || "-"})`,
+        subtitle: () => "",
+        url: (f, ctx) =>
+            `${API_URL}/api/operator-observation-plan/report?empNo=${q(f.employeeCode)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "operatorAllotment",
+        prefix: "oal",
+        title: (f) => `Operator Allotment Sheet — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `Shift: ${f.shift || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/operator-allotment/report?date=${q(ctx.date)}&lineCode=${q(f.lineCode)}`
+    },
+    {
+        key: "robotControls",
+        prefix: "rbc",
+        title: (f) => `Robot Controls Verification — Line ${f.lineCode || "-"}`,
+        subtitle: (f) => `M/C: ${f.machineNo || "-"} | Part: ${f.partName || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/robot-controls/report?lineCode=${q(f.lineCode)}&machineNo=${q(f.machineNo)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "robotManual",
+        prefix: "rbm",
+        title: (f) => `Robot Manual Transition — Line ${f.lineCode || "-"} | Shift ${f.shift || "-"}`,
+        subtitle: (f) => `Part: ${f.partName || "-"}`,
+        url: (f, ctx) =>
+            `${API_URL}/api/robot-manual/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shift=${q(f.shift)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    }
+];
+
+// ============================================================
+// Main page
+// ============================================================
 const ShiftManager = () => {
     const { shopId } = useParams();
     const activeShopId = shopId || 3;
@@ -63,12 +389,13 @@ const ShiftManager = () => {
     const [supervisedUsers, setSupervisedUsers] = useState([]);
     const [isUsersLoading, setIsUsersLoading] = useState(true);
     const [selectedUser, setSelectedUser] = useState("");
-const [selectedDate, setSelectedDate] = useState(() => {
-    const d = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-});
-const [showAll, setShowAll] = useState(false);
+    const [selectedDate, setSelectedDate] = useState(() => {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    });
+    const [showAll, setShowAll] = useState(false);
+
     // Inline Daily Forms Data
     const [dailyFormsData, setDailyFormsData] = useState(null);
     const [isFormsLoading, setIsFormsLoading] = useState(false);
@@ -120,47 +447,57 @@ const [showAll, setShowAll] = useState(false);
         fetchUsers();
     }, []);
 
-    // Fetch all forms for selected user + date
     const fetchUserDailyForms = useCallback(async () => {
         if (!selectedUser || !selectedDate) return;
         setIsFormsLoading(true);
         try {
             const token = localStorage.getItem("token");
             const userObj = supervisedUsers.find((u) => u.username === selectedUser);
-            const params = new URLSearchParams({
-    username: selectedUser,
-    role: userObj?.role || "",
-    date: selectedDate,
-    shopId: String(activeShopId),
-    scope: showAll ? "all" : "user"
-}[selectedUser, selectedDate, activeShopId, supervisedUsers, showAll]);
 
-            const res = await fetch(`${API_URL}/api/shift-manager/user-daily-forms?${params.toString()}`, {
+            const query = [
+                `username=${encodeURIComponent(selectedUser)}`,
+                `role=${encodeURIComponent(userObj?.role || "")}`,
+                `date=${encodeURIComponent(selectedDate)}`,
+                `shopId=${encodeURIComponent(String(activeShopId))}`,
+                `scope=${showAll ? "all" : "user"}`
+            ].join("&");
+
+            const url = `${API_URL}/api/shift-manager/user-daily-forms?${query}`;
+            console.log("[ShiftManager] requesting:", url);
+
+            const res = await fetch(url, {
                 headers: { Authorization: `Bearer ${token}` }
             });
+
             if (!res.ok) {
-    let msg = "Failed to load forms";
-    try {
-        const body = await res.json();
-        msg = body.error || body.detail || msg;
-    } catch (_) {}
-    throw new Error(msg);
-}
+                let msg = "Failed to load forms";
+                try {
+                    const body = await res.json();
+                    msg = body.error || body.detail || body.message || msg;
+                } catch (_) {}
+                throw new Error(msg);
+            }
+
             const data = await res.json();
+            console.log("[ShiftManager] response:", data);
             setDailyFormsData(data);
+            if (data.errors && Object.keys(data.errors).length > 0) {
+                console.warn("Some forms failed:", data.errors);
+            }
         } catch (err) {
-            toast.error("Failed to load forms for selected user and date.");
+            toast.error(err.message || "Failed to load forms for selected user and date.");
             setDailyFormsData(null);
         } finally {
             setIsFormsLoading(false);
         }
-    }, [selectedUser, selectedDate, activeShopId, supervisedUsers]);
+    }, [selectedUser, selectedDate, activeShopId, supervisedUsers, showAll]);
 
     useEffect(() => {
         if (!isUsersLoading && selectedUser && selectedDate) {
             fetchUserDailyForms();
         }
-    }, [isUsersLoading, selectedUser, selectedDate, fetchUserDailyForms]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isUsersLoading, selectedUser, selectedDate, showAll]);
 
     const fetchQfSettings = async () => {
         try {
@@ -203,6 +540,8 @@ const [showAll, setShowAll] = useState(false);
     const hasAnyForms =
         dailyFormsData &&
         Object.values(dailyFormsData.forms || {}).some((arr) => Array.isArray(arr) && arr.length > 0);
+
+    const ctx = { date: selectedDate, shopId: activeShopId };
 
     return (
         <div className="min-h-screen w-full bg-[#1e232a] font-sans text-gray-100 pb-16 selection:bg-cyan-500/30 selection:text-white">
@@ -295,15 +634,17 @@ const [showAll, setShowAll] = useState(false);
                                 className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-semibold bg-gray-50 focus:bg-white focus:border-cyan-600 outline-none"
                             />
                         </div>
+
                         <label className="flex items-center gap-2 text-xs font-bold text-gray-600 uppercase cursor-pointer pb-2.5">
-    <input
-        type="checkbox"
-        checked={showAll}
-        onChange={(e) => setShowAll(e.target.checked)}
-        className="w-4 h-4 accent-cyan-600"
-    />
-    Show all forms on this date
-</label>
+                            <input
+                                type="checkbox"
+                                checked={showAll}
+                                onChange={(e) => setShowAll(e.target.checked)}
+                                className="w-4 h-4 accent-cyan-600"
+                            />
+                            Show all forms on this date
+                        </label>
+
                         <button
                             type="button"
                             onClick={fetchUserDailyForms}
@@ -324,203 +665,58 @@ const [showAll, setShowAll] = useState(false);
                             </div>
                         ) : dailyFormsData ? (
                             <>
-                                {/* 1. Daily Production Reports */}
-                                {dailyFormsData.forms?.dailyProduction?.map((item) => {
-                                    const pdfUrl = `${API_URL}/api/daily-production-report/report?lineCode=${encodeURIComponent(
-                                        item.lineCode || ""
-                                    )}&date=${encodeURIComponent(selectedDate)}&shopId=${encodeURIComponent(
-                                        item.machineShop || activeShopId
-                                    )}&shift=${encodeURIComponent(item.shift || "")}`;
+                                {FORM_SECTIONS.map((section) =>
+                                    (dailyFormsData.forms?.[section.key] || []).map((row, idx) => {
+                                        const f = normalise(row);
+                                        const id = f.id !== "" ? f.id : idx;
+                                        return (
+                                            <FormCard
+                                                key={`${section.prefix}-${id}`}
+                                                title={section.title(f, ctx)}
+                                                subtitle={section.subtitle(f, ctx)}
+                                                pdfUrl={section.url(f, ctx)}
+                                                frameTitle={`${section.prefix}-${id}`}
+                                            />
+                                        );
+                                    })
+                                )}
 
-                                    return (
-                                        <div key={`dpr-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div className="flex items-center gap-2.5">
-                                                    <FileText className="w-4 h-4 text-cyan-400" />
-                                                    <div>
-                                                        <h3 className="text-sm font-bold">
-                                                            Daily Production Report — Line {item.lineCode} | Shift {item.shift}
-                                                        </h3>
-                                                        <p className="text-xs text-gray-300">
-                                                            Part: {item.partName} ({item.partNo}) | Produced: {item.totalProduced ?? "-"} | Rejected: {item.totalRejected ?? "-"}
-                                                        </p>
+                                {!hasAnyForms && (
+                                    <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-8 text-sm space-y-4">
+                                        <div className="text-center text-gray-500 font-semibold">
+                                            No forms found for{" "}
+                                            <span className="text-gray-800 font-bold">{selectedUser}</span> on{" "}
+                                            <span className="text-gray-800 font-bold">{selectedDate}</span>.
+                                        </div>
+
+                                        {dailyFormsData?.errors && Object.keys(dailyFormsData.errors).length > 0 && (
+                                            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-800 text-xs">
+                                                <div className="font-black uppercase mb-2">Database errors (fix these first)</div>
+                                                {Object.entries(dailyFormsData.errors).map(([form, msg]) => (
+                                                    <div key={form}>
+                                                        <b>{form}:</b> {msg}
                                                     </div>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
+                                                ))}
                                             </div>
-                                            <iframe title={`DPR-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
+                                        )}
 
-                                {/* 2. Significant Event Records */}
-                                {dailyFormsData.forms?.significantEvents?.map((item) => {
-                                    const pdfUrl = `${SIG_API_URL}/api/significant-event-report?lineCode=${encodeURIComponent(
-                                        item.lineCode || ""
-                                    )}&partName=${encodeURIComponent(
-                                        item.partName || ""
-                                    )}&date=${encodeURIComponent(selectedDate)}&event=${encodeURIComponent(
-                                        item.event || ""
-                                    )}&shift=${encodeURIComponent(item.shift || "")}`;
-
-                                    return (
-                                        <div key={`sig-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="text-sm font-bold">
-                                                        Significant Event Record — Line {item.lineCode} | Shift {item.shift}
-                                                    </h3>
-                                                    <p className="text-xs text-gray-300">Part: {item.partName} | Event: {item.event}</p>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
+                                        {dailyFormsData?.diagnostics && Object.keys(dailyFormsData.diagnostics).length > 0 && (
+                                            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-900 text-xs space-y-2">
+                                                <div className="font-black uppercase">Why nothing matched</div>
+                                                {Object.entries(dailyFormsData.diagnostics).map(([form, d]) => (
+                                                    <div key={form}>
+                                                        <b>{form}:</b>{" "}
+                                                        {d.error
+                                                            ? d.error
+                                                            : d.totalOnDate > 0
+                                                                ? `${d.totalOnDate} form(s) exist on this date, but none match "${selectedUser}". Saved values: ${JSON.stringify(d.sampleTextValues || d.namesOnDate || [])}`
+                                                                : `No rows found on ${selectedDate}.`}
+                                                    </div>
+                                                ))}
                                             </div>
-                                            <iframe title={`SIG-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
-
-                                {/* 3. 8D Reports */}
-                                {dailyFormsData.forms?.eightDReports?.map((item) => {
-                                    const pdfUrl = `${API_URL}/api/8d-report/pdf?shopId=${encodeURIComponent(
-                                        item.machineShop || activeShopId
-                                    )}&date=${encodeURIComponent(selectedDate)}&shift=${encodeURIComponent(
-                                        item.shift || ""
-                                    )}&partNo=${encodeURIComponent(item.partNo || "")}&customer=${encodeURIComponent(
-                                        item.customer || ""
-                                    )}`;
-
-                                    return (
-                                        <div key={`8d-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="text-sm font-bold">
-                                                        8D Problem Solving Report — {item.partNo} | {item.customer}
-                                                    </h3>
-                                                    <p className="text-xs text-gray-300">Shift: {item.shift}</p>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
-                                            </div>
-                                            <iframe title={`8D-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
-
-                                {/* 4. Job Setup Verification */}
-                                {dailyFormsData.forms?.jobSetupVerifications?.map((item) => {
-                                    const pdfUrl = `${API_URL}/api/job-setup-verification/report?partName=${encodeURIComponent(
-                                        item.partName || ""
-                                    )}&date=${encodeURIComponent(selectedDate)}&shopId=${encodeURIComponent(
-                                        item.machineShop || activeShopId
-                                    )}&shift=${encodeURIComponent(item.shift || "")}&operationNo=${encodeURIComponent(
-                                        item.operationNo || ""
-                                    )}`;
-
-                                    return (
-                                        <div key={`job-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="text-sm font-bold">
-                                                        Job Setup Verification — {item.partName} (Op {item.operationNo})
-                                                    </h3>
-                                                    <p className="text-xs text-gray-300">Shift: {item.shift}</p>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
-                                            </div>
-                                            <iframe title={`JOB-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
-
-                                {/* 5. Operator Observation Sheet */}
-                                {dailyFormsData.forms?.operatorObservations?.map((item) => {
-                                    const pdfUrl = `${API_URL}/api/operator-observation-sheet/report?machineShop=${encodeURIComponent(
-                                        item.machineShop || activeShopId
-                                    )}&employeeCode=${encodeURIComponent(
-                                        item.employeeCode || ""
-                                    )}&testDate=${encodeURIComponent(selectedDate)}`;
-
-                                    return (
-                                        <div key={`obs-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="text-sm font-bold">
-                                                        Operator Observation Sheet — {item.employeeName} ({item.employeeCode})
-                                                    </h3>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
-                                            </div>
-                                            <iframe title={`OBS-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
-
-                                {/* 6. LPA Bottom Level */}
-                                {dailyFormsData.forms?.lpaBottomLevel?.map((item) => {
-                                    const pdfUrl = `${API_URL}/api/lpa-bottom/report?lineCode=${encodeURIComponent(
-                                        item.lineCode || ""
-                                    )}&date=${encodeURIComponent(selectedDate)}&shopId=${encodeURIComponent(
-                                        item.machineShop || activeShopId
-                                    )}`;
-
-                                    return (
-                                        <div key={`lpa-${item.id}`} className="bg-white rounded-2xl border border-gray-200 shadow-md overflow-hidden">
-                                            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-                                                <div>
-                                                    <h3 className="text-sm font-bold">
-                                                        LPA Bottom Level — Line {item.lineCode}
-                                                    </h3>
-                                                </div>
-                                                <span className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 font-bold uppercase">
-                                                    Read-Only
-                                                </span>
-                                            </div>
-                                            <iframe title={`LPA-${item.id}`} src={pdfUrl} className="w-full h-[650px] border-0" />
-                                        </div>
-                                    );
-                                })}
-{!hasAnyForms && (
-    <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-8 text-sm space-y-4">
-        <div className="text-center text-gray-500 font-semibold">
-            No forms found for <span className="text-gray-800 font-bold">{selectedUser}</span> on{" "}
-            <span className="text-gray-800 font-bold">{selectedDate}</span>.
-        </div>
-
-        {dailyFormsData?.errors && Object.keys(dailyFormsData.errors).length > 0 && (
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-800 text-xs">
-                <div className="font-black uppercase mb-2">Database errors (fix these first)</div>
-                {Object.entries(dailyFormsData.errors).map(([form, msg]) => (
-                    <div key={form}><b>{form}:</b> {msg}</div>
-                ))}
-            </div>
-        )}
-
-        {dailyFormsData?.diagnostics && Object.keys(dailyFormsData.diagnostics).length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-900 text-xs space-y-2">
-                <div className="font-black uppercase">Why nothing matched</div>
-                {Object.entries(dailyFormsData.diagnostics).map(([form, d]) => (
-                    <div key={form}>
-                        <b>{form}:</b>{" "}
-                        {d.error
-                            ? d.error
-                            : d.totalOnDate > 0
-                                ? `${d.totalOnDate} form(s) exist on this date, but none match "${selectedUser}". Names saved in them: ${d.namesOnDate.join(", ")}`
-                                : `No rows on ${selectedDate} for shop ${activeShopId}. Latest saved row: date ${d.latestSavedDate || "none"}, shop ${d.latestSavedShop ?? "none"}.`}
-                    </div>
-                ))}
-            </div>
-        )}
-    </div>
-)}
+                                        )}
+                                    </div>
+                                )}
                             </>
                         ) : null}
                     </div>

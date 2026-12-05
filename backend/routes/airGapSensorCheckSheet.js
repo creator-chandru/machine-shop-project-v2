@@ -10,7 +10,9 @@ const {
     getPendingAirGapData,
     getAirGapSensorCheckSheet,
     generateAirGapReport,
-    generateAirGapDayReport
+    generateAirGapDayReport,
+    getAirGapRecordsByDateAndLine,
+    updateAirGapRecord
 } = require('../controllers/airGapSensorController.js');
 
 // 1. Get PE Users for Dropdown
@@ -42,5 +44,9 @@ router.get('/air-gap-sensor/report', (req, res) =>
         ? generateAirGapReport(req, res)
         : generateAirGapDayReport(req, res)
 );
+
+// 8. Admin routes (list & edit)
+router.get('/air-gap-sensor/admin/records', getAirGapRecordsByDateAndLine);
+router.put('/air-gap-sensor/admin/update', updateAirGapRecord);
 
 module.exports = router;

@@ -3,6 +3,7 @@ import {
   ClipboardCheck,
   Wrench,
   ShieldAlert,
+  Gauge,
   FileDown,
   Edit3,
   Calendar,
@@ -63,6 +64,18 @@ const FORMS = [
     recordsEndpoint: "/api/error-proofing-checksheet/admin/records",
     updateEndpoint: "/api/error-proofing-checksheet/admin/update",
     pdfPrefix: "ErrorProofing",
+  },
+  {
+    id: "air-gap",
+    title: "Air Gap Sensor Check Sheet",
+    code: "QF/07/MPD-06",
+    description:
+      "Download date-range PDF reports or edit submitted air gap sensor checksheets by date and line code.",
+    icon: Gauge,
+    reportEndpoint: "/api/air-gap-sensor/report",
+    recordsEndpoint: "/api/air-gap-sensor/admin/records",
+    updateEndpoint: "/api/air-gap-sensor/admin/update",
+    pdfPrefix: "AirGapSensor",
   },
 ];
 
@@ -189,6 +202,16 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     }));
   };
 
+  const handleAirGapSignatureChange = (sigField, shift, newValue) => {
+    setSelectedRecord((prev) => ({
+      ...prev,
+      [sigField]: {
+        ...(prev[sigField] || {}),
+        [shift]: newValue,
+      },
+    }));
+  };
+
   const handleUpdateRecord = async () => {
     if (!selectedRecord || !activeEditForm) return;
     setIsUpdating(true);
@@ -211,9 +234,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           peSignature: selectedRecord.peSignature,
           items: selectedRecord.items,
         };
-      } else {
+      } else if (activeEditForm.id === "error-proofing") {
         payload = {
           shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+          items: selectedRecord.items,
+        };
+      } else {
+        payload = {
+          masterUniqueId: selectedRecord.masterUniqueId,
+          errorProofNo: selectedRecord.errorProofNo,
+          lineInchargeSignatures: selectedRecord.lineInchargeSignatures,
+          productionSignatures: selectedRecord.productionSignatures,
           items: selectedRecord.items,
         };
       }
@@ -256,6 +287,28 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isPreOp = activeEditForm?.id === "pre-operation";
   const isLevel1 = activeEditForm?.id === "level1-maintenance";
   const isErrorProofing = activeEditForm?.id === "error-proofing";
+  const isAirGap = activeEditForm?.id === "air-gap";
+
+  // Helper to organize Air Gap items into rows by parameter with Shift I/II/III cells
+  const getAirGapMatrix = () => {
+    if (!selectedRecord?.items) return [];
+    const paramOrder = [];
+    const paramMap = new Map();
+
+    selectedRecord.items.forEach((item) => {
+      if (!paramMap.has(item.parameter)) {
+        paramOrder.push(item.parameter);
+        paramMap.set(item.parameter, {
+          parameter: item.parameter,
+          expectedStatus: item.expectedStatus,
+          shifts: {},
+        });
+      }
+      paramMap.get(item.parameter).shifts[item.shift] = item;
+    });
+
+    return paramOrder.map((p) => paramMap.get(p));
+  };
 
   return (
     <>
@@ -473,8 +526,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             <th className="p-3 border-b">
                               {isErrorProofing ? "Machines" : "Machine No"}
                             </th>
-                            {!isErrorProofing && (
+                            {(isPreOp || isLevel1) && (
                               <th className="p-3 border-b">OP No</th>
+                            )}
+                            {isAirGap && (
+                              <>
+                                <th className="p-3 border-b">Master Unique ID</th>
+                                <th className="p-3 border-b">Error Proof No</th>
+                                <th className="p-3 border-b">Shifts Recorded</th>
+                              </>
                             )}
                             <th className="p-3 border-b">Part Name</th>
                             {isErrorProofing && (
@@ -483,10 +543,12 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             {isPreOp && (
                               <th className="p-3 border-b">Submitted At</th>
                             )}
-                            <th className="p-3 border-b">
-                              {isPreOp ? "Operator" : "Shift Incharge"}
-                            </th>
-                            {!isErrorProofing && (
+                            {!isAirGap && (
+                              <th className="p-3 border-b">
+                                {isPreOp ? "Operator" : "Shift Incharge"}
+                              </th>
+                            )}
+                            {(isPreOp || isLevel1) && (
                               <th className="p-3 border-b">
                                 {isPreOp ? "Shift Incharge" : "PE Status"}
                               </th>
@@ -508,8 +570,19 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <td className="p-3 font-bold text-gray-900">
                                   {rec.machineNo}
                                 </td>
-                                {!isErrorProofing && (
+                                {(isPreOp || isLevel1) && (
                                   <td className="p-3">{rec.opNo || "-"}</td>
+                                )}
+                                {isAirGap && (
+                                  <>
+                                    <td className="p-3">{rec.masterUniqueId || "-"}</td>
+                                    <td className="p-3">{rec.errorProofNo || "-"}</td>
+                                    <td className="p-3 font-bold text-orange-600">
+                                      {rec.shifts?.length > 0
+                                        ? rec.shifts.map((s) => `Shift ${s}`).join(", ")
+                                        : "-"}
+                                    </td>
+                                  </>
                                 )}
                                 <td className="p-3">{rec.partName || "-"}</td>
                                 {isErrorProofing && (
@@ -522,12 +595,14 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     {rec.createdAt}
                                   </td>
                                 )}
-                                <td className="p-3 text-green-700 font-semibold">
-                                  {isPreOp
-                                    ? rec.operatorSignature || "Pending"
-                                    : rec.shiftInchargeSignature || "Pending"}
-                                </td>
-                                {!isErrorProofing && (
+                                {!isAirGap && (
+                                  <td className="p-3 text-green-700 font-semibold">
+                                    {isPreOp
+                                      ? rec.operatorSignature || "Pending"
+                                      : rec.shiftInchargeSignature || "Pending"}
+                                  </td>
+                                )}
+                                {(isPreOp || isLevel1) && (
                                   <td
                                     className={`p-3 font-semibold ${
                                       isPreOp || isPeApproved
@@ -582,90 +657,127 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   </div>
 
                   {/* Editable Header Fields */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-                    {!isErrorProofing && (
+                  {isAirGap ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                       <div>
                         <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                          OP No
-                        </label>
-                        <select
-                          value={selectedRecord.opNo}
-                          onChange={(e) =>
-                            setSelectedRecord((prev) => ({
-                              ...prev,
-                              opNo: e.target.value,
-                            }))
-                          }
-                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                        >
-                          <option value="">Select OP</option>
-                          {(isPreOp
-                            ? ["20", "30", "40", "50", "60", "70"]
-                            : ["20", "30", "40", "50"]
-                          ).map((op) => (
-                            <option key={op} value={op}>
-                              {op}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    {isPreOp && (
-                      <div>
-                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                          Operator Signature
+                          Master Unique ID
                         </label>
                         <input
                           type="text"
-                          value={selectedRecord.operatorSignature}
+                          value={selectedRecord.masterUniqueId || ""}
                           onChange={(e) =>
                             setSelectedRecord((prev) => ({
                               ...prev,
-                              operatorSignature: e.target.value,
+                              masterUniqueId: e.target.value,
                             }))
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
                         />
                       </div>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                        Shift Incharge Signature
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedRecord.shiftInchargeSignature}
-                        onChange={(e) =>
-                          setSelectedRecord((prev) => ({
-                            ...prev,
-                            shiftInchargeSignature: e.target.value,
-                          }))
-                        }
-                        className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                      />
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Error Proof No
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.errorProofNo || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              errorProofNo: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
                     </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                      {!isErrorProofing && (
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            OP No
+                          </label>
+                          <select
+                            value={selectedRecord.opNo}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                opNo: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          >
+                            <option value="">Select OP</option>
+                            {(isPreOp
+                              ? ["20", "30", "40", "50", "60", "70"]
+                              : ["20", "30", "40", "50"]
+                            ).map((op) => (
+                              <option key={op} value={op}>
+                                {op}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
-                    {isLevel1 && (
+                      {isPreOp && (
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Operator Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.operatorSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                operatorSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      )}
+
                       <div>
                         <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                          Product Engineer Signature
+                          Shift Incharge Signature
                         </label>
                         <input
                           type="text"
-                          value={selectedRecord.peSignature}
+                          value={selectedRecord.shiftInchargeSignature}
                           onChange={(e) =>
                             setSelectedRecord((prev) => ({
                               ...prev,
-                              peSignature: e.target.value,
+                              shiftInchargeSignature: e.target.value,
                             }))
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
                         />
                       </div>
-                    )}
-                  </div>
+
+                      {isLevel1 && (
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Product Engineer Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.peSignature}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                peSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Editable Parameters Table */}
                   <div className="overflow-x-auto">
@@ -874,6 +986,134 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               </td>
                             </tr>
                           ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isAirGap && (
+                      <table className="w-full border-collapse border border-gray-800 text-sm text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 text-left">
+                              Parameter (Master Position)
+                            </th>
+                            <th className="border border-gray-800 p-2 text-left">
+                              Expected Status
+                            </th>
+                            {["I", "II", "III"].map((shift) => (
+                              <th key={shift} className="border border-gray-800 p-2 w-28">
+                                Shift {shift}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {getAirGapMatrix().map((row, idx) => (
+                            <tr key={idx}>
+                              <td className="border border-gray-800 p-2 text-left font-medium">
+                                {row.parameter}
+                              </td>
+                              <td className="border border-gray-800 p-2 text-left text-gray-700">
+                                {row.expectedStatus}
+                              </td>
+                              {["I", "II", "III"].map((shift) => {
+                                const shiftItem = row.shifts[shift];
+                                return (
+                                  <td key={shift} className="border border-gray-800 p-1">
+                                    {shiftItem ? (
+                                      <select
+                                        value={shiftItem.status}
+                                        onChange={(e) =>
+                                          handleItemChange(
+                                            shiftItem.id,
+                                            "status",
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full text-center border border-gray-300 rounded py-1.5 font-bold"
+                                      >
+                                        <option value=""></option>
+                                        <option value="✓">✓</option>
+                                        <option value="X">X</option>
+                                      </select>
+                                    ) : (
+                                      <span className="text-gray-400 text-xs">-</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+
+                          {/* Line Incharge Signatures per Shift */}
+                          <tr className="bg-gray-50">
+                            <td
+                              colSpan={2}
+                              className="border border-gray-800 p-2 text-left font-bold text-gray-700"
+                            >
+                              Line Incharge Signature
+                            </td>
+                            {["I", "II", "III"].map((shift) => {
+                              const hasShift = selectedRecord.shifts?.includes(shift);
+                              return (
+                                <td key={shift} className="border border-gray-800 p-1">
+                                  {hasShift ? (
+                                    <input
+                                      type="text"
+                                      value={
+                                        selectedRecord.lineInchargeSignatures?.[shift] || ""
+                                      }
+                                      onChange={(e) =>
+                                        handleAirGapSignatureChange(
+                                          "lineInchargeSignatures",
+                                          shift,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1 px-1.5 text-xs font-semibold"
+                                    />
+                                  ) : (
+                                    <span className="text-gray-400 text-xs">-</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+
+                          {/* Shift Production Incharge (PE) Signatures per Shift */}
+                          <tr className="bg-gray-50">
+                            <td
+                              colSpan={2}
+                              className="border border-gray-800 p-2 text-left font-bold text-gray-700"
+                            >
+                              Shift Production Incharge Signature (PE)
+                            </td>
+                            {["I", "II", "III"].map((shift) => {
+                              const hasShift = selectedRecord.shifts?.includes(shift);
+                              return (
+                                <td key={shift} className="border border-gray-800 p-1">
+                                  {hasShift ? (
+                                    <input
+                                      type="text"
+                                      value={
+                                        selectedRecord.productionSignatures?.[shift] || ""
+                                      }
+                                      onChange={(e) =>
+                                        handleAirGapSignatureChange(
+                                          "productionSignatures",
+                                          shift,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1 px-1.5 text-xs font-semibold"
+                                    />
+                                  ) : (
+                                    <span className="text-gray-400 text-xs">-</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
                         </tbody>
                       </table>
                     )}

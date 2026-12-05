@@ -605,8 +605,28 @@ const generateAirGapReport = async (req, res) => {
                .restore();
         };
 
-        const computeEntryHeight = (uniqueBlocksCount) => {
-            const headerH = 65;
+        const metaBoxWidth = 310;
+        const logoBoxWidth = 130;
+        const titleBoxWidth = totalWidth - logoBoxWidth - metaBoxWidth;
+
+        const measureHeader = (first) => {
+            const valW = metaBoxWidth - 75;
+            doc.font("Helvetica-Bold").fontSize(8.5);
+            const lineH = Math.max(16, doc.heightOfString(`:   ${first.lineCode || ''}`, { width: valW }) + 6);
+
+            doc.font("Helvetica").fontSize(7.5);
+            const partNameH = Math.max(20, doc.heightOfString(`:   ${first.partName || ''}`, { width: valW }) + 6);
+
+            doc.font("Helvetica-Bold").fontSize(8.5);
+            const partNoH = Math.max(15, doc.heightOfString(`:   ${first.partNo || ''}`, { width: valW }) + 5);
+            const dateH = 15;
+
+            const headerH = lineH + partNameH + partNoH + dateH;
+            return { lineH, partNameH, partNoH, dateH, headerH, valW };
+        };
+
+        const computeEntryHeight = (uniqueBlocksCount, first) => {
+            const { headerH } = measureHeader(first);
             const tableHeaderH = 28;
             const blockH = (22 * 4) + 24;
             const prodRowH = 26;
@@ -657,39 +677,44 @@ const generateAirGapReport = async (req, res) => {
             });
 
             const uniqueBlocks = Object.values(blocksMap);
-
-            const headerH = 65;
-            const metaBoxWidth = 290;
-            const logoBoxWidth = 130;
-            const titleBoxWidth = totalWidth - logoBoxWidth - metaBoxWidth;
+            const { lineH, partNameH, partNoH, headerH, valW } = measureHeader(first);
 
             doc.lineWidth(0.6).strokeColor('black');
 
             doc.rect(startX, entryY, logoBoxWidth, headerH).stroke();
             const logoPath = path.join(__dirname, 'logo.jpg');
             if (fs.existsSync(logoPath)) {
-                doc.image(logoPath, startX + 10, entryY + 12, { width: 110, height: 38, fit: [110, 38], align: 'center', valign: 'center' });
+                doc.image(logoPath, startX + 10, entryY + (headerH - 38) / 2, { width: 110, height: 38, fit: [110, 38], align: 'center', valign: 'center' });
             } else {
-                doc.font("Helvetica-Bold").fontSize(12).fillColor('black').text("SAKTHI AUTO", startX, entryY + 25, { width: logoBoxWidth, align: "center" });
+                doc.font("Helvetica-Bold").fontSize(12).fillColor('black').text("SAKTHI AUTO", startX, entryY + (headerH - 12) / 2, { width: logoBoxWidth, align: "center" });
             }
 
             doc.rect(startX + logoBoxWidth, entryY, titleBoxWidth, headerH).stroke();
-            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("AIR GAP SENSOR CHECK SHEET", startX + logoBoxWidth, entryY + 26, { width: titleBoxWidth, align: "center" });
+            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("AIR GAP SENSOR CHECK SHEET", startX + logoBoxWidth, entryY + (headerH - 13) / 2, { width: titleBoxWidth, align: "center" });
 
             const metaX = startX + logoBoxWidth + titleBoxWidth;
+            const yRow2 = entryY + lineH;
+            const yRow3 = yRow2 + partNameH;
+            const yRow4 = yRow3 + partNoH;
+
             doc.rect(metaX, entryY, metaBoxWidth, headerH).stroke();
-            doc.moveTo(metaX, entryY + 16).lineTo(metaX + metaBoxWidth, entryY + 16).stroke();
-            doc.moveTo(metaX, entryY + 36).lineTo(metaX + metaBoxWidth, entryY + 36).stroke();
-            doc.moveTo(metaX, entryY + 50).lineTo(metaX + metaBoxWidth, entryY + 50).stroke();
+            doc.moveTo(metaX, yRow2).lineTo(metaX + metaBoxWidth, yRow2).stroke();
+            doc.moveTo(metaX, yRow3).lineTo(metaX + metaBoxWidth, yRow3).stroke();
+            doc.moveTo(metaX, yRow4).lineTo(metaX + metaBoxWidth, yRow4).stroke();
 
             doc.font("Helvetica-Bold").fontSize(8.5).fillColor('black');
-            doc.text("LINE NAME", metaX + 5, entryY + 4); doc.text(`:   ${first.lineCode || ''}`, metaX + 70, entryY + 4);
-            doc.text("PART NAME", metaX + 5, entryY + 20);
-            doc.font("Helvetica").fontSize(7.5).text(`:   ${first.partName || ''}`, metaX + 70, entryY + 19, { width: metaBoxWidth - 75, height: 16, ellipsis: true });
+            doc.text("LINE NAME", metaX + 5, entryY + 4);
+            doc.text(`:   ${first.lineCode || ''}`, metaX + 70, entryY + 4, { width: valW });
+
+            doc.text("PART NAME", metaX + 5, yRow2 + 4);
+            doc.font("Helvetica").fontSize(7.5).text(`:   ${first.partName || ''}`, metaX + 70, yRow2 + 3, { width: valW });
 
             doc.font("Helvetica-Bold").fontSize(8.5);
-            doc.text("PART NO", metaX + 5, entryY + 38); doc.text(`:   ${first.partNo || ''}`, metaX + 70, entryY + 38);
-            doc.text("DATE", metaX + 5, entryY + 52); doc.text(`:   ${displayDate}`, metaX + 70, entryY + 52);
+            doc.text("PART NO", metaX + 5, yRow3 + 3);
+            doc.text(`:   ${first.partNo || ''}`, metaX + 70, yRow3 + 3, { width: valW });
+
+            doc.text("DATE", metaX + 5, yRow4 + 3);
+            doc.text(`:   ${displayDate}`, metaX + 70, yRow4 + 3, { width: valW });
 
             let currY = entryY + headerH + 4;
 
@@ -846,7 +871,7 @@ const generateAirGapReport = async (req, res) => {
 
         groups.forEach(groupRecords => {
             const uniqueBlocksCount = new Set(groupRecords.map(r => r.machineNo)).size || 1;
-            const entryH = computeEntryHeight(uniqueBlocksCount);
+            const entryH = computeEntryHeight(uniqueBlocksCount, groupRecords[0]);
 
             if (!isFirstOnPage && (currentY + entryH > pageBottom)) {
                 doc.addPage();
@@ -992,34 +1017,58 @@ const generateAirGapDayReport = async (req, res) => {
         };
 
         let currY = topMargin;
-        const headerH = 65, metaBoxWidth = 290, logoBoxWidth = 130;
+        const metaBoxWidth = 310, logoBoxWidth = 130;
         const titleBoxWidth = totalWidth - logoBoxWidth - metaBoxWidth;
 
         const drawTitleHeader = () => {
+            const valW = metaBoxWidth - 75;
+            doc.font("Helvetica-Bold").fontSize(8.5);
+            const lineH = Math.max(16, doc.heightOfString(`:   ${first.lineCode || ''}`, { width: valW }) + 6);
+
+            doc.font("Helvetica").fontSize(7.5);
+            const partNameH = Math.max(20, doc.heightOfString(`:   ${first.partName || ''}`, { width: valW }) + 6);
+
+            doc.font("Helvetica-Bold").fontSize(8.5);
+            const partNoH = Math.max(15, doc.heightOfString(`:   ${first.partNo || ''}`, { width: valW }) + 5);
+            const dateH = 15;
+            const headerH = lineH + partNameH + partNoH + dateH;
+
             doc.lineWidth(0.6).strokeColor('black');
             doc.rect(startX, currY, logoBoxWidth, headerH).stroke();
             const logoPath = path.join(__dirname, 'logo.jpg');
             if (fs.existsSync(logoPath)) {
-                doc.image(logoPath, startX + 10, currY + 12, { fit: [110, 38], align: 'center', valign: 'center' });
+                doc.image(logoPath, startX + 10, currY + (headerH - 38) / 2, { fit: [110, 38], align: 'center', valign: 'center' });
             } else {
-                doc.font("Helvetica-Bold").fontSize(12).fillColor('black').text("SAKTHI AUTO", startX, currY + 25, { width: logoBoxWidth, align: "center" });
+                doc.font("Helvetica-Bold").fontSize(12).fillColor('black').text("SAKTHI AUTO", startX, currY + (headerH - 12) / 2, { width: logoBoxWidth, align: "center" });
             }
 
             doc.rect(startX + logoBoxWidth, currY, titleBoxWidth, headerH).stroke();
-            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("AIR GAP SENSOR CHECK SHEET", startX + logoBoxWidth, currY + 18, { width: titleBoxWidth, align: "center" });
-            doc.font("Helvetica-Bold").fontSize(8).fillColor('#374151').text(effectiveQf, startX + logoBoxWidth, currY + 36, { width: titleBoxWidth, align: "center" });
+            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("AIR GAP SENSOR CHECK SHEET", startX + logoBoxWidth, currY + (headerH / 2) - 14, { width: titleBoxWidth, align: "center" });
+            doc.font("Helvetica-Bold").fontSize(8).fillColor('#374151').text(effectiveQf, startX + logoBoxWidth, currY + (headerH / 2) + 4, { width: titleBoxWidth, align: "center" });
 
             const metaX = startX + logoBoxWidth + titleBoxWidth;
+            const yRow2 = currY + lineH;
+            const yRow3 = yRow2 + partNameH;
+            const yRow4 = yRow3 + partNoH;
+
             doc.rect(metaX, currY, metaBoxWidth, headerH).stroke();
-            [16, 36, 50].forEach(o => doc.moveTo(metaX, currY + o).lineTo(metaX + metaBoxWidth, currY + o).stroke());
+            doc.moveTo(metaX, yRow2).lineTo(metaX + metaBoxWidth, yRow2).stroke();
+            doc.moveTo(metaX, yRow3).lineTo(metaX + metaBoxWidth, yRow3).stroke();
+            doc.moveTo(metaX, yRow4).lineTo(metaX + metaBoxWidth, yRow4).stroke();
 
             doc.font("Helvetica-Bold").fontSize(8.5).fillColor('black');
-            doc.text("LINE NAME", metaX + 5, currY + 4); doc.text(`:   ${first.lineCode || ''}`, metaX + 70, currY + 4);
-            doc.text("PART NAME", metaX + 5, currY + 20);
-            doc.font("Helvetica").fontSize(7.5).text(`:   ${first.partName || ''}`, metaX + 70, currY + 19, { width: metaBoxWidth - 75, height: 16, ellipsis: true });
+            doc.text("LINE NAME", metaX + 5, currY + 4);
+            doc.text(`:   ${first.lineCode || ''}`, metaX + 70, currY + 4, { width: valW });
+
+            doc.text("PART NAME", metaX + 5, yRow2 + 4);
+            doc.font("Helvetica").fontSize(7.5).text(`:   ${first.partName || ''}`, metaX + 70, yRow2 + 3, { width: valW });
+
             doc.font("Helvetica-Bold").fontSize(8.5);
-            doc.text("PART NO", metaX + 5, currY + 38); doc.text(`:   ${first.partNo || ''}`, metaX + 70, currY + 38);
-            doc.text("DATE", metaX + 5, currY + 52); doc.text(`:   ${displayDate}`, metaX + 70, currY + 52);
+            doc.text("PART NO", metaX + 5, yRow3 + 3);
+            doc.text(`:   ${first.partNo || ''}`, metaX + 70, yRow3 + 3, { width: valW });
+
+            doc.text("DATE", metaX + 5, yRow4 + 3);
+            doc.text(`:   ${displayDate}`, metaX + 70, yRow4 + 3, { width: valW });
 
             currY += headerH + 4;
         };
@@ -1144,6 +1193,153 @@ const generateAirGapDayReport = async (req, res) => {
     }
 };
 
+// ============================================================
+// ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getAirGapRecordsByDateAndLine = async (req, res) => {
+    const { shopId, date, lineCode } = req.query;
+
+    if (!shopId || !date || !lineCode) {
+        return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
+
+    try {
+        const cleanDate = String(date).split('T')[0];
+        const request = new sql.Request();
+        request.input('machineShop', sql.Int, parseInt(shopId, 10));
+        request.input('lineCode', sql.NVarChar(50), lineCode);
+        request.input('checkDate', sql.Date, cleanDate);
+
+        const result = await request.query(`
+            SELECT
+                id, machineShop, lineCode, partName, partNo,
+                FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+                machineNo, masterUniqueId, errorProofNo,
+                parameter, expectedStatus, shift, status,
+                lineInchargeSignature, productionSignature
+            FROM AirGapSensorCheckSheet
+            WHERE machineShop = @machineShop
+              AND lineCode = @lineCode
+              AND CONVERT(date, checkDate) = @checkDate
+            ORDER BY machineNo ASC,
+                CASE shift WHEN 'I' THEN 1 WHEN 'II' THEN 2 WHEN 'III' THEN 3 ELSE 4 END ASC,
+                id ASC
+        `);
+
+        const rows = result.recordset;
+        if (!rows || rows.length === 0) {
+            return res.status(200).json([]);
+        }
+
+        // Group by machineNo so each machine is one row in the preview list
+        const groupedMap = new Map();
+        rows.forEach((r) => {
+            const key = `${r.machineNo}_${r.checkDate}`;
+            if (!groupedMap.has(key)) {
+                groupedMap.set(key, {
+                    key,
+                    machineShop: r.machineShop,
+                    lineCode: r.lineCode,
+                    partName: r.partName || '',
+                    partNo: r.partNo || '',
+                    machineNo: r.machineNo || '',
+                    masterUniqueId: r.masterUniqueId || '',
+                    errorProofNo: r.errorProofNo || '',
+                    checklistDate: r.checkDate,
+                    shifts: [],
+                    lineInchargeSignatures: {},
+                    productionSignatures: {},
+                    items: []
+                });
+            }
+
+            const entry = groupedMap.get(key);
+            if (!entry.masterUniqueId && r.masterUniqueId) entry.masterUniqueId = r.masterUniqueId;
+            if (!entry.errorProofNo && r.errorProofNo) entry.errorProofNo = r.errorProofNo;
+
+            if (r.shift && !entry.shifts.includes(r.shift)) {
+                entry.shifts.push(r.shift);
+            }
+            if (r.shift) {
+                if (r.lineInchargeSignature !== null && r.lineInchargeSignature !== undefined) {
+                    entry.lineInchargeSignatures[r.shift] = r.lineInchargeSignature;
+                }
+                if (r.productionSignature !== null && r.productionSignature !== undefined) {
+                    entry.productionSignatures[r.shift] = r.productionSignature;
+                }
+            }
+
+            entry.items.push({
+                id: r.id,
+                parameter: r.parameter || '',
+                expectedStatus: r.expectedStatus || '',
+                shift: r.shift || '',
+                status: r.status || ''
+            });
+        });
+
+        return res.status(200).json(Array.from(groupedMap.values()));
+    } catch (err) {
+        console.error('Error fetching admin Air Gap records:', err);
+        return res.status(500).json({ error: 'Failed to fetch records' });
+    }
+};
+
+// ============================================================
+// ADMIN: UPDATE EXISTING AIR GAP SENSOR SUBMISSION
+// ============================================================
+const updateAirGapRecord = async (req, res) => {
+    const {
+        masterUniqueId,
+        errorProofNo,
+        lineInchargeSignatures,
+        productionSignatures,
+        items
+    } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: 'No items provided for update' });
+    }
+
+    let transaction;
+    try {
+        transaction = new sql.Transaction();
+        await transaction.begin();
+
+        for (const item of items) {
+            const lineSig = lineInchargeSignatures?.[item.shift] ?? '';
+            const prodSig = productionSignatures?.[item.shift] ?? '';
+
+            await transaction.request()
+                .input('id', sql.Int, item.id)
+                .input('masterUniqueId', sql.NVarChar(100), masterUniqueId || '')
+                .input('errorProofNo', sql.NVarChar(100), errorProofNo || '')
+                .input('status', sql.NVarChar(10), item.status || '')
+                .input('lineInchargeSignature', sql.NVarChar(255), lineSig)
+                .input('productionSignature', sql.NVarChar(255), prodSig)
+                .query(`
+                    UPDATE AirGapSensorCheckSheet
+                    SET
+                        masterUniqueId = @masterUniqueId,
+                        errorProofNo = @errorProofNo,
+                        status = @status,
+                        lineInchargeSignature = @lineInchargeSignature,
+                        productionSignature = @productionSignature
+                    WHERE id = @id
+                `);
+        }
+
+        await transaction.commit();
+        return res.status(200).json({ message: 'Air Gap Sensor checksheet updated successfully' });
+    } catch (err) {
+        console.error('Error updating Air Gap checksheet:', err);
+        if (transaction) {
+            try { await transaction.rollback(); } catch (e) {}
+        }
+        return res.status(500).json({ error: 'Failed to update checksheet' });
+    }
+};
+
 module.exports = {
     getPEUsers,
     getLastMachineMeta,
@@ -1153,5 +1349,7 @@ module.exports = {
     getPendingAirGapData,
     getAirGapSensorCheckSheet,
     generateAirGapReport,
-    generateAirGapDayReport
+    generateAirGapDayReport,
+    getAirGapRecordsByDateAndLine,
+    updateAirGapRecord
 };

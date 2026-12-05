@@ -21,7 +21,8 @@ const FORM_QF_TABLES = {
   "tool-change-record": "ToolChangeRecordQFvalues",
   "lpa-bottom": "LPAQFvalues",
   "robot-controls": "RobotControlsQFvalues",
-  "robot-manual": "RobotManualQFvalues" 
+  "robot-manual": "RobotManualQFvalues",
+  "jig-fixture-issue-intimation": "JigFixtureIssueQFvalues"
 };
 
 // Forms that extract date from qfValue and store a reason + history (ALL FORMS ENABLED)
@@ -45,7 +46,8 @@ const REASON_ENABLED_FORMS = [
   "tool-change-record",
   "lpa-bottom",
   "robot-controls",
-  "robot-manual"
+  "robot-manual",
+   "jig-fixture-issue-intimation"
 ];
 
 // Helper to extract date (e.g. "31.01.2025") from qfValue and convert to "YYYY-MM-DD"

@@ -60,7 +60,10 @@ const FORMS = {
     operatorObservationPlan: { label: 'Operator Observation Plan',      table: 'OperatorObservationPlan',        dateCands: ['planDateTime'],  dedupeBy: ['empNo'] },
     operatorAllotment:     { label: 'Operator Allotment Sheet',         table: 'OperatorAllotmentSheet',         dateCands: ['recordDate'],    dedupeBy: ['lineCode'] },
     robotControls:         { label: 'Robot Controls Verification',      table: 'RobotControlsVerificationCheckSheet', dateCands: ['checkDate'], dedupeBy: ['lineCode', 'machineNo'] },
-    robotManual:           { label: 'Robot Manual Transition',          table: 'RobotManualTransitionCheckSheet', dateCands: ['checkDate'],    dedupeBy: ['lineCode', 'shift'] }
+    robotManual:           { label: 'Robot Manual Transition',          table: 'RobotManualTransitionCheckSheet', dateCands: ['checkDate'],    dedupeBy: ['lineCode', 'shift'] },
+
+    // ---------- batch 4 ----------
+    jigFixtureIssue:       { label: 'Jig & Fixture Issue Intimation',   table: 'JigFixtureIssueIntimation',      dateCands: ['reportDate'],    dedupeBy: [] }
 };
 
 const CHAR_TYPES = ['varchar', 'nvarchar', 'char', 'nchar', 'text', 'ntext'];

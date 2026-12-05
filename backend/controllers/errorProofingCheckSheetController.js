@@ -316,9 +316,34 @@ const generateErrorProofingReport = async (req, res) => {
             return `APPROVED (${trimmed.toUpperCase()})`;
         };
 
+        const logoWidth = 80;
+        const rightWidth = 190;
+        const midWidth = totalWidth - (logoWidth + rightWidth);
+        const rightTextWidth = rightWidth - 8;
+
+        // Shared helper so computeEntryHeight and drawEntry use the exact same dynamic header height
+        const measureHeader = (first) => {
+            const [yy, mm, dd] = String(first.checkDate).split('-');
+            const displayDate = `${dd}/${mm}/${yy}`;
+
+            const partText = `PART: ${String(first.partName || '-')}`;
+            const partNoText = `PART NO: ${first.partNo || '-'}`;
+            const dateText = `DATE: ${displayDate}`;
+
+            doc.font("Helvetica-Bold").fontSize(6.5);
+            const partH = doc.heightOfString(partText, { width: rightTextWidth });
+
+            doc.font("Helvetica").fontSize(6.5);
+            const partNoH = doc.heightOfString(partNoText, { width: rightTextWidth });
+            const dateH = doc.heightOfString(dateText, { width: rightTextWidth });
+
+            const headerH = Math.max(40, partH + partNoH + dateH + 12);
+            return { partText, partNoText, dateText, partH, partNoH, dateH, headerH };
+        };
+
         // Helper to calculate total height needed for a single entry
         const computeEntryHeight = (groupRecords) => {
-            const headerH = 40;
+            const { headerH } = measureHeader(groupRecords[0]);
             const tableHeaderH = 14;
             const sigBlockH = 36;
             const qfH = 20;
@@ -348,41 +373,42 @@ const generateErrorProofingReport = async (req, res) => {
         // Helper to draw an entry at a given Y position
         const drawEntry = (groupRecords, blockStartY) => {
             const first = groupRecords[0];
-            const [yy, mm, dd] = String(first.checkDate).split('-');
-            const displayDate = `${dd}/${mm}/${yy}`;
             const effectiveQf = getEffectiveQfValue(first.checkDate);
+            const { partText, partNoText, dateText, partH, partNoH, headerH } = measureHeader(first);
 
             // 1. Header Box
-            const headerH = 40;
-            const logoWidth = 80;
-            const rightWidth = 175;
-            const midWidth = totalWidth - (logoWidth + rightWidth);
-
             doc.lineWidth(0.8).strokeColor('black');
             doc.rect(startX, blockStartY, logoWidth, headerH).stroke();
 
             const logoPath = path.join(__dirname, 'logo.jpg');
             if (fs.existsSync(logoPath)) {
-                doc.image(logoPath, startX + 5, blockStartY + 6, { width: 70, height: 28 });
+                doc.image(logoPath, startX + 5, blockStartY + (headerH - 28) / 2, { width: 70, height: 28 });
             } else {
-                doc.font("Helvetica-Bold").fontSize(9).fillColor('black').text("SAKTHI\nAUTO", startX, blockStartY + 9, { width: logoWidth, align: "center" });
+                doc.font("Helvetica-Bold").fontSize(9).fillColor('black')
+                   .text("SAKTHI\nAUTO", startX, blockStartY + (headerH - 20) / 2, { width: logoWidth, align: "center" });
             }
 
             doc.rect(startX + logoWidth, blockStartY, midWidth, headerH).stroke();
             doc.font("Helvetica-Bold").fontSize(9).fillColor('black')
-               .text("ERROR PROOFING CHECK SHEET", startX + logoWidth, blockStartY + 9, { width: midWidth, align: "center" });
+               .text("ERROR PROOFING CHECK SHEET", startX + logoWidth, blockStartY + (headerH / 2) - 11, { width: midWidth, align: "center" });
             doc.font("Helvetica").fontSize(7.5).fillColor('black')
-               .text(`LINE: ${first.lineCode}`, startX + logoWidth, blockStartY + 24, { width: midWidth, align: "center" });
+               .text(`LINE: ${first.lineCode}`, startX + logoWidth, blockStartY + (headerH / 2) + 4, { width: midWidth, align: "center" });
 
+            // Right Box (full wrapping, no truncation)
             const rightX = startX + totalWidth - rightWidth;
             doc.rect(rightX, blockStartY, rightWidth, headerH).stroke();
-            doc.font("Helvetica-Bold").fontSize(6.5).fillColor('black')
-               .text(`PART: ${String(first.partName || '-').substring(0, 32)}`, rightX + 4, blockStartY + 4, { width: rightWidth - 8, height: 12, ellipsis: true });
-            doc.font("Helvetica").fontSize(6.5).fillColor('black')
-               .text(`PART NO: ${first.partNo || '-'}`, rightX + 4, blockStartY + 16, { width: rightWidth - 8, height: 10, ellipsis: true });
-            doc.font("Helvetica").fontSize(6.5).fillColor('black')
-               .text(`DATE: ${displayDate}`, rightX + 4, blockStartY + 27, { width: rightWidth - 8 });
 
+            let rightY = blockStartY + 4;
+            doc.font("Helvetica-Bold").fontSize(6.5).fillColor('black')
+               .text(partText, rightX + 4, rightY, { width: rightTextWidth });
+            rightY += partH + 2;
+
+            doc.font("Helvetica").fontSize(6.5).fillColor('black')
+               .text(partNoText, rightX + 4, rightY, { width: rightTextWidth });
+            rightY += partNoH + 2;
+
+            doc.font("Helvetica").fontSize(6.5).fillColor('black')
+               .text(dateText, rightX + 4, rightY, { width: rightTextWidth });
             // 2. Table Header
             let currY = blockStartY + headerH + 3;
             doc.font("Helvetica-Bold").fontSize(fontSize);
@@ -549,9 +575,122 @@ const getErrorProofSuggestions = async (req, res) => {
     }
 };
 
+// ============================================================
+// 5. ADMIN: GET SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getErrorProofingRecordsByDateAndLine = async (req, res) => {
+    const { shopId, date, lineCode } = req.query;
+
+    if (!shopId || !date || !lineCode) {
+        return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
+
+    try {
+        const cleanDate = String(date).split('T')[0];
+        const request = new sql.Request();
+        request.input('machineShop', sql.Int, parseInt(shopId, 10));
+        request.input('lineCode', sql.NVarChar(50), lineCode);
+        request.input('checkDate', sql.NVarChar(50), cleanDate);
+
+        const result = await request.query(`
+            SELECT
+                id, machineShop, lineCode, partName, partNo,
+                FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+                shift, slNo, machineNo, errorProofNo, errorProofName, value,
+                shiftInchargeSignature
+            FROM ErrorProofingCheckSheet
+            WHERE machineShop = @machineShop
+              AND lineCode = @lineCode
+              AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
+            ORDER BY slNo ASC, id ASC
+        `);
+
+        const rows = result.recordset;
+        if (!rows || rows.length === 0) {
+            return res.status(200).json([]);
+        }
+
+        const first = rows[0];
+        const uniqueMachines = [...new Set(rows.map((r) => r.machineNo).filter(Boolean))];
+
+        const submission = {
+            key: `${first.lineCode}_${first.checkDate}`,
+            machineShop: first.machineShop,
+            lineCode: first.lineCode,
+            partName: first.partName || '',
+            partNo: first.partNo || '',
+            machineNo: uniqueMachines.length > 0 ? uniqueMachines.join(', ') : '-',
+            checklistDate: first.checkDate,
+            shift: first.shift || 'I',
+            shiftInchargeSignature: first.shiftInchargeSignature || '',
+            items: rows.map((r) => ({
+                id: r.id,
+                slNo: r.slNo,
+                machineNo: r.machineNo || '',
+                errorProofNo: r.errorProofNo || '',
+                errorProofName: r.errorProofName || '',
+                value: r.value || ''
+            }))
+        };
+
+        return res.status(200).json([submission]);
+    } catch (err) {
+        console.error('Error fetching admin Error Proofing records:', err);
+        return res.status(500).json({ error: 'Failed to fetch records' });
+    }
+};
+
+// ============================================================
+// 6. ADMIN: UPDATE EXISTING ERROR PROOFING SUBMISSION
+// ============================================================
+const updateErrorProofingRecord = async (req, res) => {
+    const { shiftInchargeSignature, items } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: 'No items provided for update' });
+    }
+
+    let transaction;
+    try {
+        transaction = new sql.Transaction();
+        await transaction.begin();
+
+        for (const item of items) {
+            await transaction.request()
+                .input('id', sql.Int, item.id)
+                .input('machineNo', sql.NVarChar(50), item.machineNo || '')
+                .input('errorProofNo', sql.NVarChar(50), item.errorProofNo || '')
+                .input('errorProofName', sql.NVarChar(255), item.errorProofName || '')
+                .input('value', sql.NVarChar(50), item.value || '')
+                .input('shiftInchargeSignature', sql.NVarChar(100), shiftInchargeSignature || '')
+                .query(`
+                    UPDATE ErrorProofingCheckSheet
+                    SET
+                        machineNo = @machineNo,
+                        errorProofNo = @errorProofNo,
+                        errorProofName = @errorProofName,
+                        value = @value,
+                        shiftInchargeSignature = @shiftInchargeSignature
+                    WHERE id = @id
+                `);
+        }
+
+        await transaction.commit();
+        return res.status(200).json({ message: 'Error Proofing checksheet updated successfully' });
+    } catch (err) {
+        console.error('Error updating Error Proofing checksheet:', err);
+        if (transaction) {
+            try { await transaction.rollback(); } catch (e) {}
+        }
+        return res.status(500).json({ error: 'Failed to update checksheet' });
+    }
+};
+
 module.exports = {
     saveErrorProofingChecksheet,
     getErrorProofingRecord,
     generateErrorProofingReport,
-    getErrorProofSuggestions
+    getErrorProofSuggestions,
+    getErrorProofingRecordsByDateAndLine,
+    updateErrorProofingRecord
 };

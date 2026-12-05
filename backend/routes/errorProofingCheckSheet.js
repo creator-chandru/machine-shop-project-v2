@@ -5,7 +5,9 @@ const {
     saveErrorProofingChecksheet,
     getErrorProofingRecord,
     generateErrorProofingReport,
-    getErrorProofSuggestions          
+    getErrorProofSuggestions,
+    getErrorProofingRecordsByDateAndLine,
+    updateErrorProofingRecord        
 } = require('../controllers/errorProofingCheckSheetController.js');
 
 // ...existing routes...
@@ -20,5 +22,9 @@ router.get('/error-proofing-checksheet/record', getErrorProofingRecord);
 
 // Download PDF report
 router.get('/error-proofing-checksheet/report', generateErrorProofingReport);
+
+// Admin routes (list & edit)
+router.get('/error-proofing-checksheet/admin/records', getErrorProofingRecordsByDateAndLine);
+router.put('/error-proofing-checksheet/admin/update', updateErrorProofingRecord);
 
 module.exports = router;

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ClipboardCheck,
   Wrench,
+  ShieldAlert,
   FileDown,
   Edit3,
   Calendar,
@@ -50,6 +51,18 @@ const FORMS = [
     recordsEndpoint: "/api/level1-maintenance-checklist/admin/records",
     updateEndpoint: "/api/level1-maintenance-checklist/admin/update",
     pdfPrefix: "Level1_Maintenance",
+  },
+  {
+    id: "error-proofing",
+    title: "Error Proofing Check Sheet",
+    code: "QF/07/MPD-09",
+    description:
+      "Download date-range PDF reports or edit submitted error proofing checksheets by date and line code.",
+    icon: ShieldAlert,
+    reportEndpoint: "/api/error-proofing-checksheet/report",
+    recordsEndpoint: "/api/error-proofing-checksheet/admin/records",
+    updateEndpoint: "/api/error-proofing-checksheet/admin/update",
+    pdfPrefix: "ErrorProofing",
   },
 ];
 
@@ -182,20 +195,28 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
 
     try {
       const token = localStorage.getItem("token");
-      const payload =
-        activeEditForm.id === "pre-operation"
-          ? {
-              opNo: selectedRecord.opNo,
-              operatorSignature: selectedRecord.operatorSignature,
-              shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
-              items: selectedRecord.items,
-            }
-          : {
-              opNo: selectedRecord.opNo,
-              shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
-              peSignature: selectedRecord.peSignature,
-              items: selectedRecord.items,
-            };
+      let payload;
+
+      if (activeEditForm.id === "pre-operation") {
+        payload = {
+          opNo: selectedRecord.opNo,
+          operatorSignature: selectedRecord.operatorSignature,
+          shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+          items: selectedRecord.items,
+        };
+      } else if (activeEditForm.id === "level1-maintenance") {
+        payload = {
+          opNo: selectedRecord.opNo,
+          shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+          peSignature: selectedRecord.peSignature,
+          items: selectedRecord.items,
+        };
+      } else {
+        payload = {
+          shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+          items: selectedRecord.items,
+        };
+      }
 
       const res = await fetch(`${API_BASE}${activeEditForm.updateEndpoint}`, {
         method: "PUT",
@@ -206,9 +227,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
         body: JSON.stringify(payload),
       });
 
-      if (!res.ok) throw new Error("Failed to update checklist.");
+      if (!res.ok) throw new Error("Failed to update checksheet.");
 
-      triggerToast("Checklist updated successfully!", "success");
+      triggerToast("Checksheet updated successfully!", "success");
       setSelectedRecord(null);
       handleLoadData();
     } catch (err) {
@@ -233,6 +254,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   };
 
   const isPreOp = activeEditForm?.id === "pre-operation";
+  const isLevel1 = activeEditForm?.id === "level1-maintenance";
+  const isErrorProofing = activeEditForm?.id === "error-proofing";
 
   return (
     <>
@@ -373,7 +396,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                 </h3>
                 <p className="text-xs text-gray-400">
                   {selectedRecord
-                    ? `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
+                    ? isErrorProofing
+                      ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
+                      : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
                     : "Select Date & Line Code to load submitted records"}
                 </p>
               </div>
@@ -432,7 +457,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                     </button>
                   </div>
 
-                  {/* Step 2: Row-by-Row Machine Preview */}
+                  {/* Step 2: Row-by-Row Submission Preview */}
                   {hasSearched && !isLoadingRecords && recordsList.length === 0 && (
                     <div className="text-center py-10 text-gray-500 font-semibold">
                       No submissions found for Date {filterDate} and Line{" "}
@@ -445,18 +470,27 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       <table className="w-full text-sm text-left border-collapse">
                         <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold">
                           <tr>
-                            <th className="p-3 border-b">Machine No</th>
-                            <th className="p-3 border-b">OP No</th>
+                            <th className="p-3 border-b">
+                              {isErrorProofing ? "Machines" : "Machine No"}
+                            </th>
+                            {!isErrorProofing && (
+                              <th className="p-3 border-b">OP No</th>
+                            )}
                             <th className="p-3 border-b">Part Name</th>
+                            {isErrorProofing && (
+                              <th className="p-3 border-b">Rows</th>
+                            )}
                             {isPreOp && (
                               <th className="p-3 border-b">Submitted At</th>
                             )}
                             <th className="p-3 border-b">
                               {isPreOp ? "Operator" : "Shift Incharge"}
                             </th>
-                            <th className="p-3 border-b">
-                              {isPreOp ? "Shift Incharge" : "PE Status"}
-                            </th>
+                            {!isErrorProofing && (
+                              <th className="p-3 border-b">
+                                {isPreOp ? "Shift Incharge" : "PE Status"}
+                              </th>
+                            )}
                             <th className="p-3 border-b text-center">Action</th>
                           </tr>
                         </thead>
@@ -474,8 +508,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <td className="p-3 font-bold text-gray-900">
                                   {rec.machineNo}
                                 </td>
-                                <td className="p-3">{rec.opNo || "-"}</td>
+                                {!isErrorProofing && (
+                                  <td className="p-3">{rec.opNo || "-"}</td>
+                                )}
                                 <td className="p-3">{rec.partName || "-"}</td>
+                                {isErrorProofing && (
+                                  <td className="p-3 font-semibold text-gray-700">
+                                    {rec.items?.length || 0} items
+                                  </td>
+                                )}
                                 {isPreOp && (
                                   <td className="p-3 text-gray-600">
                                     {rec.createdAt}
@@ -486,17 +527,19 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     ? rec.operatorSignature || "Pending"
                                     : rec.shiftInchargeSignature || "Pending"}
                                 </td>
-                                <td
-                                  className={`p-3 font-semibold ${
-                                    isPreOp || isPeApproved
-                                      ? "text-green-700"
-                                      : "text-orange-600"
-                                  }`}
-                                >
-                                  {isPreOp
-                                    ? rec.shiftInchargeSignature || "Pending"
-                                    : rec.peSignature || "Pending"}
-                                </td>
+                                {!isErrorProofing && (
+                                  <td
+                                    className={`p-3 font-semibold ${
+                                      isPreOp || isPeApproved
+                                        ? "text-green-700"
+                                        : "text-orange-600"
+                                    }`}
+                                  >
+                                    {isPreOp
+                                      ? rec.shiftInchargeSignature || "Pending"
+                                      : rec.peSignature || "Pending"}
+                                  </td>
+                                )}
                                 <td className="p-3 text-center">
                                   <button
                                     type="button"
@@ -518,7 +561,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   )}
                 </>
               ) : (
-                /* Step 3: Edit Selected Machine Form */
+                /* Step 3: Edit Selected Record Form */
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-4 mb-4 pb-3 border-b">
                     <button
@@ -526,120 +569,107 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       onClick={() => setSelectedRecord(null)}
                       className="flex items-center gap-1.5 text-xs font-bold uppercase text-gray-600 hover:text-gray-900 cursor-pointer"
                     >
-                      <ArrowLeft className="w-4 h-4" /> Back to Machine List
+                      <ArrowLeft className="w-4 h-4" /> Back to List
                     </button>
 
                     <div className="flex flex-wrap gap-4 text-xs font-bold text-gray-700">
                       <span>LINE: {selectedRecord.lineCode}</span>
-                      <span>M/C: {selectedRecord.machineNo}</span>
+                      {!isErrorProofing && (
+                        <span>M/C: {selectedRecord.machineNo}</span>
+                      )}
                       <span>PART: {selectedRecord.partName}</span>
                     </div>
                   </div>
 
                   {/* Editable Header Fields */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                    {!isErrorProofing && (
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          OP No
+                        </label>
+                        <select
+                          value={selectedRecord.opNo}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              opNo: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        >
+                          <option value="">Select OP</option>
+                          {(isPreOp
+                            ? ["20", "30", "40", "50", "60", "70"]
+                            : ["20", "30", "40", "50"]
+                          ).map((op) => (
+                            <option key={op} value={op}>
+                              {op}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {isPreOp && (
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Operator Signature
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.operatorSignature}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              operatorSignature: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    )}
+
                     <div>
                       <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                        OP No
+                        Shift Incharge Signature
                       </label>
-                      <select
-                        value={selectedRecord.opNo}
+                      <input
+                        type="text"
+                        value={selectedRecord.shiftInchargeSignature}
                         onChange={(e) =>
                           setSelectedRecord((prev) => ({
                             ...prev,
-                            opNo: e.target.value,
+                            shiftInchargeSignature: e.target.value,
                           }))
                         }
                         className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                      >
-                        <option value="">Select OP</option>
-                        {(isPreOp
-                          ? ["20", "30", "40", "50", "60", "70"]
-                          : ["20", "30", "40", "50"]
-                        ).map((op) => (
-                          <option key={op} value={op}>
-                            {op}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
-                    {isPreOp ? (
-                      <>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            Operator Signature
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.operatorSignature}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                operatorSignature: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            Shift Incharge Signature
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.shiftInchargeSignature}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                shiftInchargeSignature: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            Shift Incharge Signature
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.shiftInchargeSignature}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                shiftInchargeSignature: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            Product Engineer Signature
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.peSignature}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                peSignature: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                      </>
+                    {isLevel1 && (
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Product Engineer Signature
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.peSignature}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              peSignature: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
                     )}
                   </div>
 
                   {/* Editable Parameters Table */}
                   <div className="overflow-x-auto">
-                    {isPreOp ? (
+                    {isPreOp && (
                       <table className="w-full border-collapse border border-gray-800 text-sm text-center">
                         <thead className="bg-gray-100 text-gray-800 font-bold">
                           <tr>
@@ -729,7 +759,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                           })}
                         </tbody>
                       </table>
-                    ) : (
+                    )}
+
+                    {isLevel1 && (
                       <table className="w-full border-collapse border border-gray-800 text-sm text-center">
                         <thead className="bg-gray-100 text-gray-800 font-bold">
                           <tr>
@@ -772,6 +804,72 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   <option value=""></option>
                                   <option value="OK">OK</option>
                                   <option value="NOT OK">NOT OK</option>
+                                </select>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isErrorProofing && (
+                      <table className="w-full border-collapse border border-gray-800 text-sm text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-12">Sl</th>
+                            <th className="border border-gray-800 p-2 w-36">Machine No</th>
+                            <th className="border border-gray-800 p-2 w-40">Error Proof No</th>
+                            <th className="border border-gray-800 p-2 text-left">Error Proof Name</th>
+                            <th className="border border-gray-800 p-2 w-28">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item, idx) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">
+                                {item.slNo || idx + 1}
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.machineNo}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "machineNo", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-2 text-sm"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.errorProofNo}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "errorProofNo", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-2 text-sm"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.errorProofName}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "errorProofName", e.target.value)
+                                  }
+                                  className="w-full text-left border border-gray-300 rounded py-1 px-2 text-sm"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.value}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "value", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1.5 font-bold"
+                                >
+                                  <option value=""></option>
+                                  <option value="✓">✓</option>
+                                  <option value="X">X</option>
                                 </select>
                               </td>
                             </tr>

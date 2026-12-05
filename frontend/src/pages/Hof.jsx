@@ -49,7 +49,8 @@ const REASON_ENABLED_FORMS = [
   "tool-change-record",
   "lpa-bottom",
   "robot-controls",
-  "robot-manual"
+  "robot-manual",
+  "jig-fixture-issue-intimation"
 ];
 
 const Hof = () => {

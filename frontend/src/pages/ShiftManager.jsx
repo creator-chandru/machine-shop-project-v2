@@ -375,6 +375,14 @@ const FORM_SECTIONS = [
         subtitle: (f) => `Part: ${f.partName || "-"}`,
         url: (f, ctx) =>
             `${API_URL}/api/robot-manual/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shift=${q(f.shift)}&shopId=${q(f.machineShop || ctx.shopId)}`
+    },
+    {
+        key: "jigFixtureIssue",
+        prefix: "jfi",
+        title: (f, ctx) => `Jig & Fixture Issue Intimation — ${ctx.date}`,
+        subtitle: () => "All entries for this date",
+        url: (f, ctx) =>
+            `${API_URL}/api/jig-fixture-issue/report?fromDate=${q(ctx.date)}&toDate=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
     }
 ];
 

@@ -16,7 +16,7 @@ const DEFAULT_ROWS = 5;
 const emptyRow = () => ({ controlName: "", specification: "", image: "" });
 const blankRows = () => Array.from({ length: DEFAULT_ROWS }, emptyRow);
 
-export default function JobSetupMasterConfigurator({ shopId }) {
+export default function JobSetupMasterConfigurator({ shopId, readOnly = false }) {
   const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
   const currentUsername = currentUser?.username || currentUser?.employeeId || "";
 
@@ -122,13 +122,13 @@ export default function JobSetupMasterConfigurator({ shopId }) {
         );
         setHasMaster(true);
       } else {
-        setRows(blankRows());
+        setRows(readOnly ? [] : blankRows());
         setHasMaster(false);
       }
     } catch (e) {
       if (seq === loadSeqRef.current) {
         toast.error("Failed to load control specifications.");
-        setRows(blankRows());
+        setRows(readOnly ? [] : blankRows());
         setHasMaster(false);
       }
     }
@@ -145,11 +145,14 @@ export default function JobSetupMasterConfigurator({ shopId }) {
     loadSpecs(partName, val);
   };
 
-  const updateRow = (idx, field, val) =>
+  const updateRow = (idx, field, val) => {
+    if (readOnly) return;
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: val } : r)));
+  };
 
   const insertSymbol = (e, char) => {
     e.preventDefault();
+    if (readOnly) return;
     const { idx, field, element } = activeRef.current;
     if (idx === null || !field) {
       toast.info("Click on a Control or Specification field first to insert a symbol");
@@ -170,6 +173,7 @@ export default function JobSetupMasterConfigurator({ shopId }) {
 
   // ---- image paste ----
   const attachImage = async (idx, blob) => {
+    if (readOnly) return;
     try {
       updateRow(idx, "image", await blobToCompressedDataUrl(blob));
     } catch (e) {
@@ -178,6 +182,7 @@ export default function JobSetupMasterConfigurator({ shopId }) {
   };
 
   const handleCellPaste = (e, idx) => {
+    if (readOnly) return;
     const file = imageFromPasteEvent(e);
     if (file) {
       e.preventDefault();
@@ -186,6 +191,7 @@ export default function JobSetupMasterConfigurator({ shopId }) {
   };
 
   const handlePasteButton = async (idx) => {
+    if (readOnly) return;
     try {
       const blob = await imageFromClipboardApi();
       if (!blob) {
@@ -199,10 +205,12 @@ export default function JobSetupMasterConfigurator({ shopId }) {
   };
 
   const handleDeleteRow = (idx) => {
+    if (readOnly) return;
     setRows((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleSave = async () => {
+    if (readOnly) return;
     if (!partName) {
       toast.error("Please select a Part Name first.");
       return;
@@ -311,11 +319,15 @@ export default function JobSetupMasterConfigurator({ shopId }) {
         )}
 
         {partName && operationNo && (
-          <p className="text-xs font-semibold text-gray-600">
+          <p className="text-xs font-semibold text-red-600">
             {loadingSpecs
               ? "Loading..."
               : hasMaster
-              ? "Existing specifications loaded (from master/supervisor submissions). You can edit, delete, or add new rows."
+              ? readOnly
+                ? "Showing saved control specifications configured for this part & operation (Read-Only)."
+                : "Existing specifications loaded (from master/supervisor submissions). You can edit, delete, or add new rows."
+              : readOnly
+              ? "No specifications have been configured for this part & operation yet."
               : "No specifications saved for this part & operation yet. Fill in the rows below and save to set up."}
           </p>
         )}
@@ -349,35 +361,41 @@ export default function JobSetupMasterConfigurator({ shopId }) {
       {partName && operationNo && !loadingSpecs && (
         <>
           {/* SPECIAL SYMBOLS TOOLBAR */}
-          <div className="bg-orange-50 border border-orange-200 p-2.5 rounded flex flex-wrap items-center gap-1.5 text-xs shadow-inner">
-            <span className="font-bold text-gray-800 mr-2 uppercase text-[11px]">Insert Symbol:</span>
-            {SPECIAL_CHARS.map((char) => (
-              <button
-                key={char}
-                type="button"
-                onMouseDown={(e) => insertSymbol(e, char)}
-                className="bg-white hover:bg-orange-500 hover:text-white border border-gray-300 rounded px-2.5 py-1 font-bold text-gray-800 shadow-sm transition-all cursor-pointer"
-              >
-                {char}
-              </button>
-            ))}
-          </div>
+          {!readOnly && (
+            <div className="bg-orange-50 border border-orange-200 p-2.5 rounded flex flex-wrap items-center gap-1.5 text-xs shadow-inner">
+              <span className="font-bold text-gray-800 mr-2 uppercase text-[11px]">Insert Symbol:</span>
+              {SPECIAL_CHARS.map((char) => (
+                <button
+                  key={char}
+                  type="button"
+                  onMouseDown={(e) => insertSymbol(e, char)}
+                  className="bg-white hover:bg-orange-500 hover:text-white border border-gray-300 rounded px-2.5 py-1 font-bold text-gray-800 shadow-sm transition-all cursor-pointer"
+                >
+                  {char}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="overflow-x-auto max-h-[600px] border-2 border-gray-800 rounded">
             <table className="w-full text-xs border-collapse text-center min-w-[700px]">
               <thead className="bg-gray-100 font-bold sticky top-0 z-10 border-b border-gray-400">
                 <tr>
                   <th className="border border-gray-400 p-2 w-[8%]">Sl.No</th>
-                  <th className="border border-gray-400 p-2 w-[36%]">Control</th>
-                  <th className="border border-gray-400 p-2 w-[48%]">Control Specification (Refer W.I)</th>
-                  <th className="border border-gray-400 p-2 w-[8%]">Action</th>
+                  <th className={`border border-gray-400 p-2 ${readOnly ? "w-[40%]" : "w-[36%]"}`}>Control</th>
+                  <th className={`border border-gray-400 p-2 ${readOnly ? "w-[52%]" : "w-[48%]"}`}>
+                    Control Specification (Refer W.I)
+                  </th>
+                  {!readOnly && <th className="border border-gray-400 p-2 w-[8%]">Action</th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="border border-gray-400 p-4 text-gray-500 italic">
-                      No rows available. Click "Add Row" to create one.
+                    <td colSpan={readOnly ? 3 : 4} className="border border-gray-400 p-4 text-gray-500 italic">
+                      {readOnly
+                        ? "No specifications configured for this Part Name and Operation No."
+                        : 'No rows available. Click "Add Row" to create one.'}
                     </td>
                   </tr>
                 )}
@@ -387,23 +405,32 @@ export default function JobSetupMasterConfigurator({ shopId }) {
                     <td className="border border-gray-400 p-1">
                       <input
                         type="text"
-                        className="w-full p-1.5 font-bold uppercase outline-none border border-gray-200 rounded focus:border-orange-500"
+                        readOnly={readOnly}
+                        className={`w-full p-1.5 font-bold uppercase outline-none border border-gray-200 rounded ${
+                          readOnly ? "bg-gray-50 text-gray-900 cursor-default" : "focus:border-orange-500"
+                        }`}
                         value={r.controlName}
-                        placeholder="e.g. BORE DIAMETER"
+                        placeholder={readOnly ? "" : "e.g. BORE DIAMETER"}
                         onFocus={(e) => {
-                          activeRef.current = { idx, field: "controlName", element: e.target };
+                          if (!readOnly) activeRef.current = { idx, field: "controlName", element: e.target };
                         }}
                         onChange={(e) => updateRow(idx, "controlName", e.target.value)}
                       />
                     </td>
-                    <td className="border border-gray-400 p-1 text-left" onPaste={(e) => handleCellPaste(e, idx)}>
+                    <td
+                      className="border border-gray-400 p-1 text-left"
+                      onPaste={(e) => handleCellPaste(e, idx)}
+                    >
                       <input
                         type="text"
-                        className="w-full p-1.5 font-semibold outline-none text-gray-900 border border-gray-200 rounded focus:border-orange-500"
+                        readOnly={readOnly}
+                        className={`w-full p-1.5 font-semibold outline-none text-gray-900 border border-gray-200 rounded ${
+                          readOnly ? "bg-gray-50 cursor-default" : "focus:border-orange-500"
+                        }`}
                         value={r.specification}
-                        placeholder="e.g. Ø77 +0.030 / +0.076  (or Ctrl+V an image)"
+                        placeholder={readOnly ? "" : "e.g. Ø77 +0.030 / +0.076  (or Ctrl+V an image)"}
                         onFocus={(e) => {
-                          activeRef.current = { idx, field: "specification", element: e.target };
+                          if (!readOnly) activeRef.current = { idx, field: "specification", element: e.target };
                         }}
                         onChange={(e) => updateRow(idx, "specification", e.target.value)}
                       />
@@ -414,59 +441,67 @@ export default function JobSetupMasterConfigurator({ shopId }) {
                             alt="Specification"
                             className="max-h-32 max-w-full object-contain border border-gray-300 rounded bg-white"
                           />
-                          <button
-                            type="button"
-                            onClick={() => updateRow(idx, "image", "")}
-                            className="absolute -top-2 -right-2 bg-red-600 hover:bg-red-700 text-white rounded-full p-0.5 shadow cursor-pointer"
-                            title="Remove image"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => updateRow(idx, "image", "")}
+                              className="absolute -top-2 -right-2 bg-red-600 hover:bg-red-700 text-white rounded-full p-0.5 shadow cursor-pointer"
+                              title="Remove image"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => handlePasteButton(idx)}
-                          className="mt-1 flex items-center gap-1 bg-white hover:bg-orange-500 hover:text-white border border-gray-300 rounded px-2 py-1 font-bold text-[10px] text-gray-700 uppercase shadow-sm transition-all cursor-pointer"
-                          title="Paste copied image from clipboard"
-                        >
-                          <ImagePlus className="w-3 h-3" /> Paste Image
-                        </button>
+                        !readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handlePasteButton(idx)}
+                            className="mt-1 flex items-center gap-1 bg-white hover:bg-orange-500 hover:text-white border border-gray-300 rounded px-2 py-1 font-bold text-[10px] text-gray-700 uppercase shadow-sm transition-all cursor-pointer"
+                            title="Paste copied image from clipboard"
+                          >
+                            <ImagePlus className="w-3 h-3" /> Paste Image
+                          </button>
+                        )
                       )}
                     </td>
-                    <td className="border border-gray-400 p-1">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRow(idx)}
-                        className="text-red-600 hover:text-red-800 font-bold cursor-pointer p-1"
-                        title="Delete specification"
-                      >
-                        <Trash2 className="w-4 h-4 mx-auto" />
-                      </button>
-                    </td>
+                    {!readOnly && (
+                      <td className="border border-gray-400 p-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRow(idx)}
+                          className="text-red-600 hover:text-red-800 font-bold cursor-pointer p-1"
+                          title="Delete specification"
+                        >
+                          <Trash2 className="w-4 h-4 mx-auto" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          <div className="flex justify-between items-center">
-            <button
-              type="button"
-              onClick={() => setRows((prev) => [...prev, emptyRow()])}
-              className="flex items-center gap-1 bg-gray-800 hover:bg-gray-900 text-white px-3 py-2 rounded font-bold text-xs cursor-pointer shadow"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Row
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={isSaving}
-              className="flex items-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-400 text-white px-8 py-2.5 rounded font-bold shadow-lg uppercase tracking-wider text-xs cursor-pointer transition-colors"
-            >
-              <Save className="w-4 h-4" /> {isSaving ? "Saving..." : "Save Specifications"}
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex justify-between items-center">
+              <button
+                type="button"
+                onClick={() => setRows((prev) => [...prev, emptyRow()])}
+                className="flex items-center gap-1 bg-gray-800 hover:bg-gray-900 text-white px-3 py-2 rounded font-bold text-xs cursor-pointer shadow"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Row
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="flex items-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-400 text-white px-8 py-2.5 rounded font-bold shadow-lg uppercase tracking-wider text-xs cursor-pointer transition-colors"
+              >
+                <Save className="w-4 h-4" /> {isSaving ? "Saving..." : "Save Specifications"}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

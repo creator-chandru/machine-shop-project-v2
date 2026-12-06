@@ -16,7 +16,9 @@ import {
     ShieldCheck,
     Users,
     Calendar,
-    FileText
+    FileText,
+    ClipboardList,
+    FileSearch
 } from "lucide-react";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -261,8 +263,7 @@ const FORM_SECTIONS = [
         subtitle: () => "",
         url: (f, ctx) =>
             `${API_URL}/api/lpa-bottom/report?lineCode=${q(f.lineCode)}&date=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
-    }
-    ,
+    },
     {
         key: "airGapSensor",
         prefix: "air",
@@ -342,8 +343,7 @@ const FORM_SECTIONS = [
         subtitle: () => "All entries for this date",
         url: (f, ctx) =>
             `${API_URL}/api/pre-operation-checklist/report?fromDate=${q(ctx.date)}&toDate=${q(ctx.date)}&shopId=${q(f.machineShop || ctx.shopId)}`
-    }
-    ,
+    },
     {
         key: "operatorObservationPlan",
         prefix: "oop",
@@ -392,6 +392,9 @@ const FORM_SECTIONS = [
 const ShiftManager = () => {
     const { shopId } = useParams();
     const activeShopId = shopId || 3;
+
+    // Segmented Section Tab: "forms" | "job-setup-master" | "part-mappings"
+    const [activeTab, setActiveTab] = useState("forms");
 
     // User + Date Supervisory Filter
     const [supervisedUsers, setSupervisedUsers] = useState([]);
@@ -503,6 +506,8 @@ const ShiftManager = () => {
     useEffect(() => {
         if (!isUsersLoading && selectedUser && selectedDate) {
             fetchUserDailyForms();
+        } else if (!selectedUser) {
+            setDailyFormsData(null);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isUsersLoading, selectedUser, selectedDate, showAll]);
@@ -557,7 +562,7 @@ const ShiftManager = () => {
             <ToastContainer position="top-right" autoClose={2000} theme="dark" />
 
             <div className="p-6 md:p-10 max-w-7xl mx-auto space-y-8">
-                {/* Primary Supervisory Workspace Card */}
+                {/* Primary Workspace Card */}
                 <div className="bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden text-gray-800">
                     {/* Topbar */}
                     <div className="px-6 py-5 border-b border-gray-200 bg-gray-50 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -576,11 +581,11 @@ const ShiftManager = () => {
                                 </span>
                             </div>
                             <p className="text-xs text-gray-500 font-medium">
-                                Select a Shift Incharge, Product Engineer, or HOF and a date to view all their forms directly on screen.
+                                Select a section below to inspect daily forms, job setup configurations, or line and part mappings.
                             </p>
                         </div>
 
-                        <div className="flex items-center gap-3 flex-wrap">
+                        <div className="flex items-center gap-3 flex-wrap self-start md:self-auto">
                             <div className="flex items-center gap-2 bg-white border border-gray-300 px-3 py-1.5 rounded-xl shadow-sm text-xs">
                                 <ShieldCheck className="w-4 h-4 text-cyan-600" />
                                 <span className="font-semibold text-gray-500">Supervisor:</span>
@@ -588,6 +593,7 @@ const ShiftManager = () => {
                             </div>
 
                             <button
+                                type="button"
                                 onClick={() => {
                                     fetchQfSettings();
                                     setIsQfManagerOpen(true);
@@ -600,171 +606,285 @@ const ShiftManager = () => {
                         </div>
                     </div>
 
-                    {/* User + Date Filter Bar */}
-                    <div className="px-6 py-4 border-b border-gray-200 bg-white flex flex-wrap items-end gap-4">
-                        <div className="flex-1 min-w-[260px]">
-                            <label className="flex items-center gap-1.5 text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                                <Users className="w-3.5 h-3.5 text-cyan-600" />
-                                Select User (Shift Incharge / Product Engineer / HOF)
-                            </label>
-                            <select
-                                value={selectedUser}
-                                onChange={(e) => setSelectedUser(e.target.value)}
-                                disabled={isUsersLoading}
-                                className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-semibold bg-gray-50 focus:bg-white focus:border-cyan-600 outline-none"
+                    {/* Segmented Navigation Tab Bar */}
+                    <div className="px-6 py-4 border-b border-gray-200 bg-white flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                        <div className="inline-flex p-1 bg-gray-100 rounded-xl gap-1 border border-gray-200 flex-wrap">
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab("forms")}
+                                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-xs md:text-sm transition-all cursor-pointer ${
+                                    activeTab === "forms"
+                                        ? "bg-cyan-600 text-white shadow-md"
+                                        : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
+                                }`}
                             >
-                                <option value="">-- Select User --</option>
-                                {ROLE_ORDER.map((roleKey) => {
-                                    const group = supervisedUsers.filter((u) => u.role === roleKey);
-                                    if (group.length === 0) return null;
-                                    return (
-                                        <optgroup key={roleKey} label={ROLE_LABELS[roleKey]}>
-                                            {group.map((u) => (
-                                                <option key={u.id || u.username} value={u.username}>
-                                                    {u.username} ({ROLE_LABELS[u.role]})
-                                                </option>
-                                            ))}
-                                        </optgroup>
-                                    );
-                                })}
-                            </select>
+                                <ClipboardList className="w-4 h-4" />
+                                Daily Forms &amp; Reports
+                                {dailyFormsData?.totalForms > 0 && (
+                                    <span
+                                        className={`text-[11px] font-black px-2 py-0.5 rounded-full ml-1 ${
+                                            activeTab === "forms"
+                                                ? "bg-white text-cyan-700"
+                                                : "bg-gray-300 text-gray-800"
+                                        }`}
+                                    >
+                                        {dailyFormsData.totalForms}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab("job-setup-master")}
+                                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-xs md:text-sm transition-all cursor-pointer ${
+                                    activeTab === "job-setup-master"
+                                        ? "bg-cyan-600 text-white shadow-md"
+                                        : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
+                                }`}
+                            >
+                                <Settings2 className="w-4 h-4" />
+                                Job Setup Config
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab("part-mappings")}
+                                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-xs md:text-sm transition-all cursor-pointer ${
+                                    activeTab === "part-mappings"
+                                        ? "bg-cyan-600 text-white shadow-md"
+                                        : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
+                                }`}
+                            >
+                                <Layers className="w-4 h-4" />
+                                Line &amp; Part Mappings
+                            </button>
                         </div>
-
-                        <div className="w-48">
-                            <label className="flex items-center gap-1.5 text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                                <Calendar className="w-3.5 h-3.5 text-cyan-600" />
-                                Date
-                            </label>
-                            <input
-                                type="date"
-                                value={selectedDate}
-                                onChange={(e) => setSelectedDate(e.target.value)}
-                                className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-semibold bg-gray-50 focus:bg-white focus:border-cyan-600 outline-none"
-                            />
-                        </div>
-
-                        <label className="flex items-center gap-2 text-xs font-bold text-gray-600 uppercase cursor-pointer pb-2.5">
-                            <input
-                                type="checkbox"
-                                checked={showAll}
-                                onChange={(e) => setShowAll(e.target.checked)}
-                                className="w-4 h-4 accent-cyan-600"
-                            />
-                            Show all forms on this date
-                        </label>
-
-                        <button
-                            type="button"
-                            onClick={fetchUserDailyForms}
-                            disabled={isFormsLoading || !selectedUser || !selectedDate}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold uppercase tracking-wider shadow-md transition-all cursor-pointer disabled:opacity-50"
-                        >
-                            {isFormsLoading ? <Loader className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-                            Load Forms
-                        </button>
                     </div>
 
-                    {/* Inline On-Screen Forms & PDF Reports */}
-                    <div className="p-6 md:p-8 space-y-6 bg-gray-50/50">
-                        {isFormsLoading ? (
-                            <div className="flex items-center justify-center py-16 gap-3 text-sm font-bold text-gray-500">
-                                <Loader className="w-5 h-5 animate-spin text-cyan-600" />
-                                Loading forms for {selectedUser} on {selectedDate}...
-                            </div>
-                        ) : dailyFormsData ? (
-                            <>
-                                {FORM_SECTIONS.map((section) =>
-                                    (dailyFormsData.forms?.[section.key] || []).map((row, idx) => {
-                                        const f = normalise(row);
-                                        const id = f.id !== "" ? f.id : idx;
-                                        return (
-                                            <FormCard
-                                                key={`${section.prefix}-${id}`}
-                                                title={section.title(f, ctx)}
-                                                subtitle={section.subtitle(f, ctx)}
-                                                pdfUrl={section.url(f, ctx)}
-                                                frameTitle={`${section.prefix}-${id}`}
-                                            />
-                                        );
-                                    })
-                                )}
+                    {/* TAB 1: User & Date Daily Forms */}
+                    {activeTab === "forms" && (
+                        <>
+                            {/* User + Date Filter Bar */}
+                            <div className="px-6 py-4 border-b border-gray-200 bg-white flex flex-wrap items-end gap-4">
+                                <div className="flex-1 min-w-[260px]">
+                                    <label className="flex items-center gap-1.5 text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">
+                                        <Users className="w-3.5 h-3.5 text-cyan-600" />
+                                        Select User (Shift Incharge / Product Engineer / HOF)
+                                    </label>
+                                    <select
+                                        value={selectedUser}
+                                        onChange={(e) => setSelectedUser(e.target.value)}
+                                        disabled={isUsersLoading}
+                                        className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-semibold bg-gray-50 focus:bg-white focus:border-cyan-600 outline-none disabled:opacity-60"
+                                    >
+                                        <option value="">-- Select User --</option>
+                                        {ROLE_ORDER.map((roleKey) => {
+                                            const group = supervisedUsers.filter((u) => u.role === roleKey);
+                                            if (group.length === 0) return null;
+                                            return (
+                                                <optgroup key={roleKey} label={ROLE_LABELS[roleKey]}>
+                                                    {group.map((u) => (
+                                                        <option key={u.id || u.username} value={u.username}>
+                                                            {u.username} ({ROLE_LABELS[u.role]})
+                                                        </option>
+                                                    ))}
+                                                </optgroup>
+                                            );
+                                        })}
+                                    </select>
+                                </div>
 
-                                {!hasAnyForms && (
-                                    <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-8 text-sm space-y-4">
-                                        <div className="text-center text-gray-500 font-semibold">
-                                            No forms found for{" "}
-                                            <span className="text-gray-800 font-bold">{selectedUser}</span> on{" "}
-                                            <span className="text-gray-800 font-bold">{selectedDate}</span>.
+                                <div className="w-48">
+                                    <label className="flex items-center gap-1.5 text-xs font-bold text-gray-600 uppercase tracking-wider mb-1.5">
+                                        <Calendar className="w-3.5 h-3.5 text-cyan-600" />
+                                        Date
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={selectedDate}
+                                        onChange={(e) => setSelectedDate(e.target.value)}
+                                        className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-semibold bg-gray-50 focus:bg-white focus:border-cyan-600 outline-none"
+                                    />
+                                </div>
+
+                                <label className="flex items-center gap-2 text-xs font-bold text-gray-600 uppercase cursor-pointer pb-2.5">
+                                    <input
+                                        type="checkbox"
+                                        checked={showAll}
+                                        onChange={(e) => setShowAll(e.target.checked)}
+                                        className="w-4 h-4 accent-cyan-600"
+                                    />
+                                    Show all forms on this date
+                                </label>
+
+                                <button
+                                    type="button"
+                                    onClick={fetchUserDailyForms}
+                                    disabled={isFormsLoading || !selectedUser || !selectedDate}
+                                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold uppercase tracking-wider shadow-md transition-all cursor-pointer disabled:opacity-50"
+                                >
+                                    {isFormsLoading ? <Loader className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                                    Load Forms
+                                </button>
+                            </div>
+
+                            {/* Inline On-Screen Forms & PDF Reports */}
+                            <div className="p-6 md:p-8 space-y-6 bg-gray-50/50">
+                                {!selectedUser ? (
+                                    <div className="flex flex-col items-center justify-center py-16 px-4 bg-white rounded-2xl border border-dashed border-gray-300 text-center space-y-3">
+                                        <div className="w-12 h-12 rounded-full bg-cyan-50 border border-cyan-100 flex items-center justify-center text-cyan-600">
+                                            <Users className="w-6 h-6" />
                                         </div>
-
-                                        {dailyFormsData?.errors && Object.keys(dailyFormsData.errors).length > 0 && (
-                                            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-800 text-xs">
-                                                <div className="font-black uppercase mb-2">Database errors (fix these first)</div>
-                                                {Object.entries(dailyFormsData.errors).map(([form, msg]) => (
-                                                    <div key={form}>
-                                                        <b>{form}:</b> {msg}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-
-                                        {dailyFormsData?.diagnostics && Object.keys(dailyFormsData.diagnostics).length > 0 && (
-                                            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-900 text-xs space-y-2">
-                                                <div className="font-black uppercase">Why nothing matched</div>
-                                                {Object.entries(dailyFormsData.diagnostics).map(([form, d]) => (
-                                                    <div key={form}>
-                                                        <b>{form}:</b>{" "}
-                                                        {d.error
-                                                            ? d.error
-                                                            : d.totalOnDate > 0
-                                                                ? `${d.totalOnDate} form(s) exist on this date, but none match "${selectedUser}". Saved values: ${JSON.stringify(d.sampleTextValues || d.namesOnDate || [])}`
-                                                                : `No rows found on ${selectedDate}.`}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
+                                        <h4 className="text-base font-bold text-gray-800">
+                                            Select a User to Inspect Forms
+                                        </h4>
+                                        <p className="text-xs text-gray-500 max-w-md">
+                                            Choose a Shift Incharge, Product Engineer, or HOF from the dropdown above to view all forms they filled or approved on{" "}
+                                            <span className="font-semibold text-gray-700">{selectedDate}</span>.
+                                        </p>
                                     </div>
-                                )}
-                            </>
-                        ) : null}
-                    </div>
-                </div>
+                                ) : isFormsLoading ? (
+                                    <div className="flex items-center justify-center py-16 gap-3 text-sm font-bold text-gray-500">
+                                        <Loader className="w-5 h-5 animate-spin text-cyan-600" />
+                                        Loading forms for {selectedUser} on {selectedDate}...
+                                    </div>
+                                ) : dailyFormsData ? (
+                                    <>
+                                        {FORM_SECTIONS.map((section) =>
+                                            (dailyFormsData.forms?.[section.key] || []).map((row, idx) => {
+                                                const f = normalise(row);
+                                                const id = f.id !== "" ? f.id : idx;
+                                                return (
+                                                    <FormCard
+                                                        key={`${section.prefix}-${id}`}
+                                                        title={section.title(f, ctx)}
+                                                        subtitle={section.subtitle(f, ctx)}
+                                                        pdfUrl={section.url(f, ctx)}
+                                                        frameTitle={`${section.prefix}-${id}`}
+                                                    />
+                                                );
+                                            })
+                                        )}
 
-                {/* Read-Only Job Setup Master & Line/Part Mappings */}
-                <div className="space-y-6">
-                    <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden text-gray-800">
-                        <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                                <Settings2 className="w-5 h-5 text-cyan-600" />
-                                <h2 className="text-base font-extrabold text-gray-900 uppercase">
-                                    Job Setup Master Configuration (Read-Only)
-                                </h2>
-                            </div>
-                            <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                                View Only
-                            </span>
-                        </div>
-                        <div className="p-6 pointer-events-none opacity-90">
-                            <JobSetupMasterConfigurator shopId={activeShopId} />
-                        </div>
-                    </div>
+                                        {!hasAnyForms && (
+                                            <div className="flex flex-col items-center justify-center py-16 px-6 bg-white rounded-2xl border border-dashed border-gray-300 text-center space-y-3">
+                                                <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 shadow-sm">
+                                                    <FileSearch className="w-7 h-7 text-cyan-600" />
+                                                </div>
+                                                <h4 className="text-base font-bold text-gray-900">
+                                                    No Forms Recorded
+                                                </h4>
+                                                <p className="text-xs text-gray-500 max-w-md leading-relaxed">
+                                                    {showAll ? (
+                                                        <>
+                                                            No forms were submitted in{" "}
+                                                            <span className="font-bold text-gray-700">Machine Shop {activeShopId}</span> on{" "}
+                                                            <span className="font-bold text-gray-700">{selectedDate}</span>.
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            No forms found for{" "}
+                                                            <span className="font-bold text-gray-800">{selectedUser}</span> in{" "}
+                                                            <span className="font-bold text-gray-700">Machine Shop {activeShopId}</span> on{" "}
+                                                            <span className="font-bold text-gray-700">{selectedDate}</span>.
+                                                        </>
+                                                    )}
+                                                </p>
 
-                    <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden text-gray-800">
-                        <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                                <Layers className="w-5 h-5 text-cyan-600" />
-                                <h2 className="text-base font-extrabold text-gray-900 uppercase">
-                                    Line & Part Mappings (Read-Only)
-                                </h2>
+                                                {!showAll && (
+                                                    <div className="pt-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowAll(true)}
+                                                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+                                                        >
+                                                            <Eye className="w-3.5 h-3.5" />
+                                                            Show all forms on this date
+                                                        </button>
+                                                    </div>
+                                                )}
+
+                                                {dailyFormsData?.errors && Object.keys(dailyFormsData.errors).length > 0 && (
+                                                    <div className="w-full max-w-2xl mt-4 bg-red-50 border border-red-200 rounded-xl p-4 text-left text-red-800 text-xs space-y-1">
+                                                        <div className="font-black uppercase mb-1">Database errors (fix these first)</div>
+                                                        {Object.entries(dailyFormsData.errors).map(([form, msg]) => (
+                                                            <div key={form}>
+                                                                <b>{form}:</b> {msg}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+
+                                                {dailyFormsData?.diagnostics && Object.keys(dailyFormsData.diagnostics).length > 0 && (
+                                                    <div className="w-full max-w-2xl mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4 text-left text-amber-900 text-xs space-y-2">
+                                                        <div className="font-black uppercase">Why nothing matched</div>
+                                                        {Object.entries(dailyFormsData.diagnostics).map(([form, d]) => (
+                                                            <div key={form}>
+                                                                <b>{form}:</b>{" "}
+                                                                {d.error
+                                                                    ? d.error
+                                                                    : d.totalOnDate > 0
+                                                                        ? `${d.totalOnDate} form(s) exist on this date, but none match "${selectedUser}". Saved values: ${JSON.stringify(d.sampleTextValues || d.namesOnDate || [])}`
+                                                                        : `No rows found on ${selectedDate}.`}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </>
+                                ) : null}
                             </div>
-                            <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                                View Only
-                            </span>
+                        </>
+                    )}
+
+                    {/* TAB 2: Job Setup Master Configuration (Read-Only) */}
+                    {activeTab === "job-setup-master" && (
+                        <div className="p-6 md:p-8 space-y-4">
+                            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                                <div>
+                                    <h3 className="text-base font-extrabold text-gray-900 uppercase tracking-wide flex items-center gap-2">
+                                        <Settings2 className="w-5 h-5 text-cyan-600" />
+                                        Job Setup Master Configuration (Read-Only)
+                                    </h3>
+                                    <p className="text-xs text-gray-500">
+                                        View part operation setups and master parameters configured for Machine Shop - {activeShopId}.
+                                    </p>
+                                </div>
+                                <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                    View Only
+                                </span>
+                            </div>
+
+                            <div className="pointer-events-none opacity-90">
+                                <JobSetupMasterConfigurator shopId={activeShopId} />
+                            </div>
                         </div>
-                        <div className="p-6 pointer-events-none opacity-90">
-                            <EditPartMapping shopId={activeShopId} />
+                    )}
+
+                    {/* TAB 3: Line & Part Mappings (Read-Only) */}
+                    {activeTab === "part-mappings" && (
+                        <div className="p-6 md:p-8 space-y-4">
+                            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                                <div>
+                                    <h3 className="text-base font-extrabold text-gray-900 uppercase tracking-wide flex items-center gap-2">
+                                        <Layers className="w-5 h-5 text-cyan-600" />
+                                        Line &amp; Part Mappings (Read-Only)
+                                    </h3>
+                                    <p className="text-xs text-gray-500">
+                                        View active line-to-part assignments for Machine Shop - {activeShopId}.
+                                    </p>
+                                </div>
+                                <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                    View Only
+                                </span>
+                            </div>
+
+                            <div className="pointer-events-none opacity-90">
+                                <EditPartMapping shopId={activeShopId} />
+                            </div>
                         </div>
-                    </div>
+                    )}
                 </div>
             </div>
 

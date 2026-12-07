@@ -8,7 +8,9 @@ const {
     getQcReports,
     signQcApproval,
     generateReport,
-    getPartTraceability
+    getPartTraceability,
+    getToolChangeRecordsByDateAndLine,
+    updateToolChangeRecord
 } = require('../controllers/toolChangeRecordController.js');
 
 // 1. GET QC Incharges List (For Shift Incharge dropdown)
@@ -34,5 +36,9 @@ router.post('/tool-change-record/sign-qc', signQcApproval);
 
 // 7. GET PDF Preview / Download
 router.get('/tool-change-record/report', generateReport);
+
+// 8. Admin routes (list & edit)
+router.get('/tool-change-record/admin/records', getToolChangeRecordsByDateAndLine);
+router.put('/tool-change-record/admin/update', updateToolChangeRecord);
 
 module.exports = router;

@@ -555,35 +555,23 @@ const getToolChangeRecords = async (req, res) => {
 };
 
 // ============================================================
-// 7. GET: PDF Generator Endpoint (Attractive & High-Clarity)
+// 7. GET: PDF Generator Endpoint (Supports Date-Range & Single-Day)
 // ============================================================
 const generateReport = async (req, res) => {
     try {
-        const { lineCode, date, shopId } = req.query;
+        const { fromDate, toDate, lineCode, date, shopId } = req.query;
         const machineNos = String(req.query.machineNos || req.query.machineNo || '')
             .split(',')
             .map((value) => value.trim())
             .filter(Boolean);
 
-        if (!lineCode || !date) {
-            return res.status(400).send('lineCode and date are required.');
-        }
+        const isRangeMode = Boolean(fromDate && toDate);
 
-        let cleanDate = String(date).split('T')[0];
-        if (cleanDate.includes('/')) {
-            const parts = cleanDate.split('/');
-            cleanDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+        if (!isRangeMode && (!lineCode || !date)) {
+            return res.status(400).send('fromDate & toDate OR lineCode & date are required.');
         }
 
         const request = new sql.Request();
-        request.input('lineCode', sql.NVarChar(100), lineCode);
-        request.input('checkDate', sql.NVarChar(50), cleanDate);
-        const machineParams = machineNos.map((machineNo, index) => {
-            const paramName = `reportMachine${index}`;
-            request.input(paramName, sql.NVarChar(100), machineNo);
-            return `@${paramName}`;
-        });
-
         let query = `
             SELECT
                 id, machineShop, lineCode, partName, partNo, partTraceability, toolDescription,
@@ -593,60 +581,85 @@ const generateReport = async (req, res) => {
                 slNo, controlSpec, units, unitType, beforeValue, afterValue,
                 toolChangedBySignature, verifiedByQcSignature, assignedQc
             FROM ToolChangeRecord
-            WHERE lineCode = @lineCode
-              AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
+            WHERE 1 = 1
         `;
-        if (machineParams.length) {
-            query += ` AND machineNo IN (${machineParams.join(', ')})`;
+
+        if (isRangeMode) {
+            const cleanFromDate = String(fromDate).split('T')[0];
+            const cleanToDate = String(toDate).split('T')[0];
+            const targetShopId = parseInt(shopId || 3, 10);
+
+            request.input('machineShop', sql.Int, targetShopId);
+            request.input('fromDate', sql.Date, cleanFromDate);
+            request.input('toDate', sql.Date, cleanToDate);
+
+            query += `
+                AND machineShop = @machineShop
+                AND CONVERT(date, checkDate) >= CONVERT(date, @fromDate)
+                AND CONVERT(date, checkDate) <= CONVERT(date, @toDate)
+                ORDER BY checkDate ASC, lineCode ASC, id ASC
+            `;
+        } else {
+            let cleanDate = String(date).split('T')[0];
+            if (cleanDate.includes('/')) {
+                const parts = cleanDate.split('/');
+                cleanDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+            }
+
+            request.input('lineCode', sql.NVarChar(100), lineCode);
+            request.input('checkDate', sql.NVarChar(50), cleanDate);
+
+            query += `
+                AND lineCode = @lineCode
+                AND CONVERT(date, checkDate) = CONVERT(date, @checkDate)
+            `;
+
+            const machineParams = machineNos.map((machineNo, index) => {
+                const paramName = `reportMachine${index}`;
+                request.input(paramName, sql.NVarChar(100), machineNo);
+                return `@${paramName}`;
+            });
+
+            if (machineParams.length) {
+                query += ` AND machineNo IN (${machineParams.join(', ')})`;
+            }
+            if (shopId && !isNaN(parseInt(shopId, 10))) {
+                request.input('machineShop', sql.Int, parseInt(shopId, 10));
+                query += ' AND machineShop = @machineShop';
+            }
+            query += ' ORDER BY id ASC';
         }
-        if (shopId && !isNaN(parseInt(shopId, 10))) {
-            request.input('machineShop', sql.Int, parseInt(shopId, 10));
-            query += ' AND machineShop = @machineShop';
-        }
-        query += ' ORDER BY id ASC';
 
         const result = await request.query(query);
-        const records = result.recordset;
-        if (records.length === 0) {
-            return res.status(404).send('No records found for the selected line, date and machine(s).');
+        const allRecords = result.recordset;
+        if (!allRecords || allRecords.length === 0) {
+            return res.status(404).send('No records found for the selected criteria.');
         }
 
         const qfHistory = await fetchQfHistory();
-        const effectiveQf = getEffectiveQfValue(qfHistory, cleanDate);
 
-        const sections = [];
-        let current = null;
-        for (const row of records) {
-            if (!current || Number(row.slNo) === 1) {
-                current = {
-                    partTraceability: row.partTraceability || '',
-                    toolDescription: row.toolDescription || '',
-                    machineNo: row.machineNo || '',
-                    opNo: row.opNo || '',
-                    date: row.checkDate || cleanDate,
-                    shift: row.shift || 'I',
-                    from: row.fromTime || '',
-                    to: row.toTime || '',
-                    assignedQc: row.assignedQc || '',
-                    toolChangedBy: row.toolChangedBySignature || '',
-                    rows: [],
-                };
-                sections.push(current);
+        // Group records by (lineCode + checkDate) so each group gets its own header block
+        const dayLineGroups = new Map();
+        for (const row of allRecords) {
+            const gKey = `${row.lineCode}_${row.checkDate}`;
+            if (!dayLineGroups.has(gKey)) {
+                dayLineGroups.set(gKey, []);
             }
-            current.rows.push({
-                controlSpec: row.controlSpec || '',
-                units: row.units || '',
-                unitType: row.unitType || '',
-                before: row.beforeValue || '',
-                after: row.afterValue || '',
-                verifiedByQc: row.verifiedByQcSignature || '',
-            });
+            dayLineGroups.get(gKey).push(row);
         }
 
-        const first = records[0];
+        const groups = Array.from(dayLineGroups.values());
+
         const doc = new PDFDocument({ margin: 20, size: 'A4', layout: 'landscape', bufferPages: true, autoPageBreak: false });
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', 'inline; filename=Tool_Change_Record.pdf');
+        if (isRangeMode) {
+            res.setHeader(
+                'Content-Disposition',
+                `attachment; filename=Tool_Change_Report_${String(fromDate).split('T')[0]}_to_${String(toDate).split('T')[0]}.pdf`
+            );
+        } else {
+            res.setHeader('Content-Disposition', 'inline; filename=Tool_Change_Record.pdf');
+        }
         doc.pipe(res);
 
         const left = 20;
@@ -655,22 +668,23 @@ const generateReport = async (req, res) => {
         const cellPad = 4;
         let y = 20;
 
-        // Visual Theme Palette
+        let activeMeta = { lineCode: '', partNo: '-', partName: '-', date: '' };
+
         const COLORS = {
-            headerDark: '#1e293b',       // Deep slate navy
+            headerDark: '#1e293b',
             accentNavy: '#0f172a',
             subHeader: '#334155',
-            sectionHeader: '#0284c7',    // Sky blue accent
-            sectionBg: '#f0f9ff',        // Soft sky tint
-            tableHeader: '#e2e8f0',      // Clean slate grey
-            borderDark: '#334155',       // Crisp borders
+            sectionHeader: '#0284c7',
+            sectionBg: '#f0f9ff',
+            tableHeader: '#e2e8f0',
+            borderDark: '#334155',
             borderLight: '#cbd5e1',
             rowEven: '#ffffff',
             rowOdd: '#f8fafc',
             textDark: '#0f172a',
             textMuted: '#475569',
-            badgeOk: '#16a34a',          // Emerald Green
-            badgeWarn: '#dc2626',        // Crimson Red
+            badgeOk: '#16a34a',
+            badgeWarn: '#dc2626',
             metaBg: '#f8fafc'
         };
 
@@ -691,8 +705,9 @@ const generateReport = async (req, res) => {
 
             if (top + rowHeight > pageBottom) {
                 doc.addPage();
-                top = 20;
+                y = 20;
                 drawPageHeading();
+                top = y;
             }
 
             let x = left;
@@ -705,7 +720,6 @@ const generateReport = async (req, res) => {
                 doc.lineWidth(0.5);
                 doc.rect(x, top, widths[index], rowHeight).fillAndStroke(fillColor, borderColor);
 
-                // Text styling
                 let textColor = options.textColor || COLORS.textDark;
                 if (options.colorMap && options.colorMap[index]) {
                     textColor = options.colorMap[index];
@@ -728,10 +742,8 @@ const generateReport = async (req, res) => {
         };
 
         const drawPageHeading = () => {
-            // Main Top Header Bar
             doc.rect(left, y, tableWidth, 28).fillAndStroke(COLORS.headerDark, COLORS.headerDark);
-            
-            // Company Logo / Title
+
             const logoPath = path.join(__dirname, 'logo.jpg');
             if (fs.existsSync(logoPath)) {
                 doc.image(logoPath, left + 6, y + 4, { fit: [90, 20], align: 'left', valign: 'center' });
@@ -745,184 +757,218 @@ const generateReport = async (req, res) => {
 
             y += 28;
 
-            // Info Metadata Grid
-            const metaHeights = 20;
             const metaCols = [0.22, 0.28, 0.28, 0.22];
-
             y = drawCells([
-                `LINE CODE: ${lineCode}`,
-                `PART NO: ${first.partNo || '-'}`,
-                `PART NAME: ${first.partName || '-'}`,
-                `DATE: ${cleanDate}`
+                `LINE CODE: ${activeMeta.lineCode}`,
+                `PART NO: ${activeMeta.partNo}`,
+                `PART NAME: ${activeMeta.partName}`,
+                `DATE: ${activeMeta.date}`
             ], metaCols, y, {
                 bold: true,
                 fontSize: 8,
-                minHeight: metaHeights,
+                minHeight: 20,
                 fill: COLORS.metaBg,
                 borderColor: COLORS.borderDark,
                 align: 'center'
             });
         };
 
-        drawPageHeading();
-
-        // 4 Columns for measurement data: CONTROL SPEC (wider), UNITS, BEFORE, AFTER
         const measurementWidths = [0.46, 0.18, 0.18, 0.18];
 
-        sections.forEach((section, sectionIndex) => {
-            const requiredH = 110 + (section.rows.length * 19);
-            if (y + requiredH > pageBottom) {
+        groups.forEach((records, groupIdx) => {
+            if (groupIdx > 0) {
+                doc.addPage();
+            }
+
+            const first = records[0];
+            const groupDate = first.checkDate || '';
+            const effectiveQf = getEffectiveQfValue(qfHistory, groupDate);
+
+            activeMeta = {
+                lineCode: first.lineCode || '-',
+                partNo: first.partNo || '-',
+                partName: first.partName || '-',
+                date: groupDate
+            };
+
+            y = 20;
+            drawPageHeading();
+
+            const sections = [];
+            let current = null;
+            for (const row of records) {
+                if (!current || Number(row.slNo) === 1 || row.machineNo !== current.machineNo || row.shift !== current.shift) {
+                    current = {
+                        partTraceability: row.partTraceability || '',
+                        toolDescription: row.toolDescription || '',
+                        machineNo: row.machineNo || '',
+                        opNo: row.opNo || '',
+                        date: row.checkDate || groupDate,
+                        shift: row.shift || 'I',
+                        from: row.fromTime || '',
+                        to: row.toTime || '',
+                        assignedQc: row.assignedQc || '',
+                        toolChangedBy: row.toolChangedBySignature || '',
+                        rows: [],
+                    };
+                    sections.push(current);
+                }
+                current.rows.push({
+                    controlSpec: row.controlSpec || '',
+                    units: row.units || '',
+                    unitType: row.unitType || '',
+                    before: row.beforeValue || '',
+                    after: row.afterValue || '',
+                    verifiedByQc: row.verifiedByQcSignature || '',
+                });
+            }
+
+            sections.forEach((section, sectionIndex) => {
+                const requiredH = 110 + (section.rows.length * 19);
+                if (y + requiredH > pageBottom) {
+                    doc.addPage();
+                    y = 20;
+                    drawPageHeading();
+                }
+
+                y = drawCells([`MACHINE COLUMN ${sectionIndex + 1} — (M/C: ${section.machineNo || '-'}, OP: ${section.opNo || '-'})`], [1], y, {
+                    bold: true,
+                    fontSize: 8.5,
+                    minHeight: 20,
+                    fill: COLORS.sectionBg,
+                    textColor: COLORS.sectionHeader,
+                    borderColor: COLORS.sectionHeader,
+                    align: 'center'
+                });
+
+                const metaSplit = [0.22, 0.78];
+                y = drawCells(['PART TRACEABILITY:', section.partTraceability || '-'], metaSplit, y, {
+                    boldFirst: true, labelLeft: true, fontSize: 8, minHeight: 18, fill: '#ffffff'
+                });
+                y = drawCells(['TOOL DESCRIPTION:', section.toolDescription || '-'], metaSplit, y, {
+                    boldFirst: true, labelLeft: true, fontSize: 8, minHeight: 18, fill: '#ffffff'
+                });
+
+                const subSplit = [0.25, 0.25, 0.25, 0.25];
+                y = drawCells([
+                    `M/C NO:  ${section.machineNo || '-'}`,
+                    `OP NO:  ${section.opNo || '-'}`,
+                    `DATE:  ${section.date || groupDate}`,
+                    `SHIFT:  ${section.shift || 'I'}`
+                ], subSplit, y, { bold: true, fontSize: 8, minHeight: 18, fill: '#f8fafc' });
+
+                y = drawCells([
+                    `FROM TIME:  ${section.from || '-'}`,
+                    `TO TIME:  ${section.to || '-'}`,
+                    '', ''
+                ], subSplit, y, { boldFirst: true, fontSize: 8, minHeight: 18, fill: '#ffffff' });
+
+                y = drawCells(['CONTROL SPEC', 'UNITS', 'BEFORE', 'AFTER'], measurementWidths, y, {
+                    bold: true,
+                    fontSize: 7.5,
+                    minHeight: 20,
+                    fill: COLORS.tableHeader,
+                    textColor: COLORS.textDark,
+                    borderColor: COLORS.borderDark,
+                    align: 'center'
+                });
+
+                section.rows.forEach((row, rIdx) => {
+                    const combinedControlSpec = row.unitType
+                        ? `[${row.unitType}]  ${row.controlSpec || '-'}`
+                        : (row.controlSpec || '-');
+
+                    const rowBg = rIdx % 2 === 0 ? COLORS.rowEven : COLORS.rowOdd;
+
+                    y = drawCells([
+                        combinedControlSpec,
+                        row.units || '-',
+                        row.before || '-',
+                        row.after || '-'
+                    ], measurementWidths, y, {
+                        fontSize: 7.5,
+                        minHeight: 19,
+                        fill: rowBg,
+                        bold: false,
+                        align: 'center',
+                        borderColor: COLORS.borderLight
+                    });
+                });
+
+                const tcApproved = Boolean(section.toolChangedBy && section.toolChangedBy.toLowerCase() !== 'pending');
+                const tcSignatureText = tcApproved ? `Approved (${section.toolChangedBy})` : 'Pending Shift Incharge';
+                const tcColor = tcApproved ? COLORS.badgeOk : COLORS.badgeWarn;
+
+                y = drawCells(
+                    ['TOOL CHANGED BY:', tcSignatureText],
+                    [0.25, 0.75],
+                    y,
+                    {
+                        bold: true,
+                        labelLeft: true,
+                        fontSize: 8,
+                        minHeight: 20,
+                        fill: '#f8fafc',
+                        colorMap: { 1: tcColor }
+                    }
+                );
+
+                const allRowsQcApproved = section.rows.length > 0 && section.rows.every((row) => {
+                    const signature = String(row.verifiedByQc || '').trim();
+                    return signature !== '' && signature.toLowerCase() !== 'pending';
+                });
+
+                const qcApproved = allRowsQcApproved || (section.rows[0]?.verifiedByQc && section.rows[0].verifiedByQc !== 'Pending');
+                const qcSignature = qcApproved
+                    ? `Verified (${section.rows[0]?.verifiedByQc || 'QC'})`
+                    : `Pending QC Review${section.assignedQc ? ` [Assigned: ${section.assignedQc}]` : ''}`;
+                const qcColor = qcApproved ? COLORS.badgeOk : COLORS.badgeWarn;
+
+                y = drawCells(
+                    ['VERIFIED BY QC:', qcSignature],
+                    [0.25, 0.75],
+                    y,
+                    {
+                        bold: true,
+                        labelLeft: true,
+                        fontSize: 8,
+                        minHeight: 20,
+                        fill: '#ffffff',
+                        colorMap: { 1: qcColor }
+                    }
+                );
+
+                y += 4;
+            });
+
+            if (y + 36 > pageBottom) {
                 doc.addPage();
                 y = 20;
                 drawPageHeading();
             }
 
-            // Section Pill Header
-            y = drawCells([`MACHINE COLUMN ${sectionIndex + 1} — (M/C: ${section.machineNo || '-'}, OP: ${section.opNo || '-'})`], [1], y, {
-                bold: true,
-                fontSize: 8.5,
-                minHeight: 20,
-                fill: COLORS.sectionBg,
-                textColor: COLORS.sectionHeader,
-                borderColor: COLORS.sectionHeader,
-                align: 'center'
-            });
-
-            // Metadata rows for this column
-            const metaSplit = [0.22, 0.78];
-            y = drawCells(['PART TRACEABILITY:', section.partTraceability || '-'], metaSplit, y, {
-                boldFirst: true, labelLeft: true, fontSize: 8, minHeight: 18, fill: '#ffffff'
-            });
-            y = drawCells(['TOOL DESCRIPTION:', section.toolDescription || '-'], metaSplit, y, {
-                boldFirst: true, labelLeft: true, fontSize: 8, minHeight: 18, fill: '#ffffff'
-            });
-
-            const subSplit = [0.25, 0.25, 0.25, 0.25];
-            y = drawCells([
-                `M/C NO:  ${section.machineNo || '-'}`,
-                `OP NO:  ${section.opNo || '-'}`,
-                `DATE:  ${section.date || cleanDate}`,
-                `SHIFT:  ${section.shift || 'I'}`
-            ], subSplit, y, { bold: true, fontSize: 8, minHeight: 18, fill: '#f8fafc' });
-
-            y = drawCells([
-                `FROM TIME:  ${section.from || '-'}`,
-                `TO TIME:  ${section.to || '-'}`,
-                '', ''
-            ], subSplit, y, { boldFirst: true, fontSize: 8, minHeight: 18, fill: '#ffffff' });
-
-            // Table Column Headers (Clean Slate Theme)
-            y = drawCells(['CONTROL SPEC', 'UNITS', 'BEFORE', 'AFTER'], measurementWidths, y, {
-                bold: true,
-                fontSize: 7.5,
-                minHeight: 20,
-                fill: COLORS.tableHeader,
-                textColor: COLORS.textDark,
-                borderColor: COLORS.borderDark,
-                align: 'center'
-            });
-
-            // Data Rows (Striped with Clear Formatting)
-            section.rows.forEach((row, rIdx) => {
-                const combinedControlSpec = row.unitType 
-                    ? `[${row.unitType}]  ${row.controlSpec || '-'}` 
-                    : (row.controlSpec || '-');
-
-                const rowBg = rIdx % 2 === 0 ? COLORS.rowEven : COLORS.rowOdd;
-
-                y = drawCells([
-                    combinedControlSpec,
-                    row.units || '-',
-                    row.before || '-',
-                    row.after || '-'
-                ], measurementWidths, y, {
+            y = drawCells(
+                [
+                    'APPLICABLE EVENTS:',
+                    'New cutting tool (Tool holder, Drill, Reamer, Tap, Milling cutters, Milling inserts, Spot facing cutter etc.), Tool change after tool regrinding / tool repair.'
+                ],
+                [0.20, 0.80],
+                y,
+                {
+                    boldFirst: true,
+                    labelLeft: true,
                     fontSize: 7.5,
-                    minHeight: 19,
-                    fill: rowBg,
-                    bold: false,
-                    align: 'center',
-                    borderColor: COLORS.borderLight
-                });
-            });
-
-            // Signatures: TOOL CHANGED BY
-            const tcApproved = Boolean(section.toolChangedBy && section.toolChangedBy.toLowerCase() !== 'pending');
-            const tcSignatureText = tcApproved ? `Approved ✓ (${section.toolChangedBy})` : 'Pending Shift Incharge';
-            const tcColor = tcApproved ? COLORS.badgeOk : COLORS.badgeWarn;
-
-            y = drawCells(
-                ['TOOL CHANGED BY:', tcSignatureText],
-                [0.25, 0.75],
-                y,
-                {
-                    bold: true,
-                    labelLeft: true,
-                    fontSize: 8,
-                    minHeight: 20,
-                    fill: '#f8fafc',
-                    colorMap: { 1: tcColor }
+                    minHeight: 24,
+                    fill: '#f1f5f9',
+                    borderColor: COLORS.borderDark
                 }
             );
 
-            // Signatures: VERIFIED BY QC
-            const allRowsQcApproved = section.rows.length > 0 && section.rows.every((row) => {
-                const signature = String(row.verifiedByQc || '').trim();
-                return signature !== '' && signature.toLowerCase() !== 'pending';
-            });
-
-            const qcApproved = allRowsQcApproved || (section.rows[0]?.verifiedByQc && section.rows[0].verifiedByQc !== 'Pending');
-            const qcSignature = qcApproved 
-                ? `Verified ✓ (${section.rows[0]?.verifiedByQc || 'QC'})` 
-                : `Pending QC Review${section.assignedQc ? ` [Assigned: ${section.assignedQc}]` : ''}`;
-            const qcColor = qcApproved ? COLORS.badgeOk : COLORS.badgeWarn;
-
-            y = drawCells(
-                ['VERIFIED BY QC:', qcSignature],
-                [0.25, 0.75],
-                y,
-                {
-                    bold: true,
-                    labelLeft: true,
-                    fontSize: 8,
-                    minHeight: 20,
-                    fill: '#ffffff',
-                    colorMap: { 1: qcColor }
-                }
-            );
-
-            // Spacing between columns if multiple on same page
-            y += 4;
+            doc.font('Helvetica-Bold')
+               .fontSize(7.5)
+               .fillColor(COLORS.textMuted)
+               .text(effectiveQf, left, y + 6, { align: 'left' });
         });
-
-        // Applicable Events Box
-        if (y + 36 > pageBottom) {
-            doc.addPage();
-            y = 20;
-            drawPageHeading();
-        }
-
-        y = drawCells(
-            [
-                'APPLICABLE EVENTS:',
-                'New cutting tool (Tool holder, Drill, Reamer, Tap, Milling cutters, Milling inserts, Spot facing cutter etc.), Tool change after tool regrinding / tool repair.'
-            ],
-            [0.20, 0.80],
-            y,
-            {
-                boldFirst: true,
-                labelLeft: true,
-                fontSize: 7.5,
-                minHeight: 24,
-                fill: '#f1f5f9',
-                borderColor: COLORS.borderDark
-            }
-        );
-
-        // QF Stamp on the footer
-        doc.font('Helvetica-Bold')
-           .fontSize(7.5)
-           .fillColor(COLORS.textMuted)
-           .text(effectiveQf, left, y + 6, { align: 'left' });
 
         doc.end();
     } catch (err) {
@@ -935,6 +981,176 @@ const generateReport = async (req, res) => {
     }
 };
 
+// ============================================================
+// 8. ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getToolChangeRecordsByDateAndLine = async (req, res) => {
+    const { shopId, date, lineCode } = req.query;
+
+    if (!shopId || !date || !lineCode) {
+        return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
+
+    try {
+        const cleanDate = String(date).split('T')[0];
+        const request = new sql.Request();
+        request.input('machineShop', sql.Int, parseInt(shopId, 10));
+        request.input('lineCode', sql.NVarChar(100), lineCode.trim());
+        request.input('checkDate', sql.NVarChar(50), cleanDate);
+
+        const result = await request.query(`
+            SELECT
+                id, machineShop, lineCode, partName, partNo,
+                partTraceability, toolDescription, machineNo, opNo,
+                FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+                shift,
+                CONVERT(VARCHAR(5), fromTime, 108) AS fromTime,
+                CONVERT(VARCHAR(5), toTime, 108) AS toTime,
+                slNo, controlSpec, units, unitType, beforeValue, afterValue,
+                toolChangedBySignature, verifiedByQcSignature, assignedQc, status
+            FROM ToolChangeRecord
+            WHERE machineShop = @machineShop
+              AND LTRIM(RTRIM(lineCode)) = @lineCode
+              AND (CONVERT(date, checkDate) = CONVERT(date, @checkDate) OR FORMAT(checkDate, 'yyyy-MM-dd') = @checkDate)
+            ORDER BY id ASC
+        `);
+
+        const rows = result.recordset;
+        if (!rows || rows.length === 0) {
+            return res.status(200).json([]);
+        }
+
+        // Group rows into individual machine/tool-change submissions
+        const submissions = [];
+        let current = null;
+
+        rows.forEach((r) => {
+            const startsNewSection =
+                !current ||
+                Number(r.slNo) === 1 ||
+                r.machineNo !== current.machineNo ||
+                r.shift !== current.shift;
+
+            if (startsNewSection) {
+                current = {
+                    key: `${r.machineNo || 'NA'}_${r.shift || 'I'}_${submissions.length}`,
+                    machineShop: r.machineShop,
+                    lineCode: r.lineCode,
+                    partName: r.partName || '',
+                    partNo: r.partNo || '',
+                    machineNo: r.machineNo || '',
+                    opNo: r.opNo || '',
+                    checklistDate: r.checkDate,
+                    shift: r.shift || 'I',
+                    fromTime: r.fromTime || '',
+                    toTime: r.toTime || '',
+                    partTraceability: r.partTraceability || '',
+                    toolDescription: r.toolDescription || '',
+                    toolChangedBySignature: r.toolChangedBySignature || '',
+                    verifiedByQcSignature: r.verifiedByQcSignature || '',
+                    assignedQc: r.assignedQc || '',
+                    status: r.status || 'Pending',
+                    items: []
+                };
+                submissions.push(current);
+            }
+
+            current.items.push({
+                id: r.id,
+                slNo: r.slNo,
+                unitType: r.unitType || '',
+                controlSpec: r.controlSpec || '',
+                units: r.units || '',
+                beforeValue: r.beforeValue || '',
+                afterValue: r.afterValue || ''
+            });
+        });
+
+        return res.status(200).json(submissions);
+    } catch (err) {
+        console.error('Error fetching admin Tool Change records:', err);
+        return res.status(500).json({ error: 'Failed to fetch records' });
+    }
+};
+
+// ============================================================
+// 9. ADMIN: UPDATE EXISTING TOOL CHANGE SUBMISSION
+// ============================================================
+const updateToolChangeRecord = async (req, res) => {
+    const {
+        partTraceability,
+        toolDescription,
+        opNo,
+        shift,
+        fromTime,
+        toTime,
+        toolChangedBySignature,
+        verifiedByQcSignature,
+        assignedQc,
+        items
+    } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: 'No items provided for update' });
+    }
+
+    const qcSig = String(verifiedByQcSignature || '').trim();
+    const nextStatus = qcSig && qcSig.toLowerCase() !== 'pending' ? 'Completed' : 'Pending';
+
+    const transaction = new sql.Transaction();
+    try {
+        await transaction.begin();
+
+        for (const item of items) {
+            await transaction.request()
+                .input('id', sql.Int, item.id)
+                .input('partTraceability', sql.NVarChar(100), partTraceability || '')
+                .input('toolDescription', sql.NVarChar(255), toolDescription || '')
+                .input('opNo', sql.NVarChar(100), opNo || '')
+                .input('shift', sql.NVarChar(20), shift || 'I')
+                .input('fromTime', sql.VarChar(10), sanitizeTime(fromTime))
+                .input('toTime', sql.VarChar(10), sanitizeTime(toTime))
+                .input('unitType', sql.NVarChar(100), item.unitType || '')
+                .input('controlSpec', sql.NVarChar(255), item.controlSpec || '')
+                .input('units', sql.NVarChar(20), item.units || '')
+                .input('beforeValue', sql.NVarChar(255), item.beforeValue || '')
+                .input('afterValue', sql.NVarChar(255), item.afterValue || '')
+                .input('toolChangedBySignature', sql.NVarChar(100), toolChangedBySignature || '')
+                .input('verifiedByQcSignature', sql.NVarChar(100), qcSig)
+                .input('assignedQc', sql.NVarChar(100), assignedQc || '')
+                .input('status', sql.NVarChar(50), nextStatus)
+                .query(`
+                    UPDATE ToolChangeRecord
+                    SET
+                        partTraceability = @partTraceability,
+                        toolDescription = @toolDescription,
+                        opNo = @opNo,
+                        shift = @shift,
+                        fromTime = @fromTime,
+                        toTime = @toTime,
+                        unitType = @unitType,
+                        controlSpec = @controlSpec,
+                        units = @units,
+                        beforeValue = @beforeValue,
+                        afterValue = @afterValue,
+                        toolChangedBySignature = @toolChangedBySignature,
+                        verifiedByQcSignature = @verifiedByQcSignature,
+                        assignedQc = @assignedQc,
+                        status = @status,
+                        updatedAt = GETDATE()
+                    WHERE id = @id
+                `);
+        }
+
+        await transaction.commit();
+        return res.status(200).json({ message: 'Tool Change Record updated successfully' });
+    } catch (err) {
+        console.error('Error updating Tool Change Record:', err);
+        try { await transaction.rollback(); } catch (e) {}
+        return res.status(500).json({ error: 'Failed to update record' });
+    }
+};
+
 module.exports = {
     getIncharges,
     saveToolChangeRecord,
@@ -942,5 +1158,7 @@ module.exports = {
     getQcReports,
     signQcApproval,
     generateReport,
-    getPartTraceability
+    getPartTraceability,
+    getToolChangeRecordsByDateAndLine,
+    updateToolChangeRecord
 };

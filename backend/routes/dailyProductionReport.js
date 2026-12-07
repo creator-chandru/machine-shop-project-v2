@@ -17,7 +17,9 @@ const {
   getIncharges,
   getPeIncharges,
   getHofIncharges,
-  getLatestOperationDescriptions // <--- Added
+  getLatestOperationDescriptions,
+  getDailyProductionRecordsByDateAndLine,
+  updateDailyProductionRecord
 } = require('../controllers/dailyProductionReportController.js');
 
 // 1. Master Data
@@ -58,5 +60,9 @@ router.get('/daily-production-report/report', (req, res) =>
     ? generateReport(req, res)
     : generateDailyProductionDayReport(req, res)
 );
+
+// 10. Admin routes (list & edit)
+router.get('/daily-production-report/admin/records', getDailyProductionRecordsByDateAndLine);
+router.put('/daily-production-report/admin/update', updateDailyProductionRecord);
 
 module.exports = router;

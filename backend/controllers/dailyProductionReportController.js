@@ -1111,6 +1111,211 @@ const generateDailyProductionDayReport = async (req, res) => {
   }
 };
 
+// ============================================================
+// ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getDailyProductionRecordsByDateAndLine = async (req, res) => {
+  const { shopId, date, lineCode } = req.query;
+
+  if (!shopId || !date || !lineCode) {
+    return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+  }
+
+  try {
+    const cleanDate = String(date).split('T')[0];
+    const request = new sql.Request();
+    request.input('machineShop', sql.NVarChar(50), String(shopId));
+    request.input('lineCode', sql.NVarChar(50), lineCode.trim());
+    request.input('reportDate', sql.NVarChar(50), cleanDate);
+
+    const result = await request.query(`
+      SELECT
+        Id, MachineShop, lineCode, PartTraceabilityMachining,
+        FORMAT(ReportDate, 'yyyy-MM-dd') AS ReportDate,
+        Shift, ShiftInchargeName, MachineNo, MachineName, PartNameNo,
+        OperationDescription, OperatorName, Produced, Accepted,
+        HoldNonConformance, ReasonForHold_Casting, ReasonForHold_CastingQty,
+        ReasonForHold_Machining, ReasonForHold_MachiningQty, McStopTimeReason,
+        CONVERT(VARCHAR(5), TimeFrom, 108) AS TimeFrom,
+        CONVERT(VARCHAR(5), TimeTo, 108) AS TimeTo,
+        Sign_SupervisorProduction, Sign_SupervisorQuality,
+        Sign_ProductionEngineer, Sign_HOFProduction,
+        assignedQc, assignedPe, assignedHof
+      FROM DailyProductionReport
+      WHERE MachineShop = @machineShop
+        AND LTRIM(RTRIM(lineCode)) = @lineCode
+        AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
+      ORDER BY
+        CASE Shift WHEN 'I' THEN 1 WHEN 'II' THEN 2 WHEN 'III' THEN 3 ELSE 4 END ASC,
+        Id ASC
+    `);
+
+    const rows = result.recordset;
+    if (!rows || rows.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    // Group by Shift so each shift's report is one row in the preview list
+    const groupedMap = new Map();
+    rows.forEach((r) => {
+      const shiftVal = r.Shift || 'I';
+      const key = `${r.lineCode}_${r.ReportDate}_${shiftVal}`;
+
+      if (!groupedMap.has(key)) {
+        groupedMap.set(key, {
+          key,
+          machineShop: r.MachineShop,
+          lineCode: r.lineCode,
+          partName: r.PartNameNo || '',
+          machineNos: new Set(),
+          checklistDate: r.ReportDate,
+          shift: shiftVal,
+          shiftInchargeName: r.ShiftInchargeName || '',
+          partTraceabilityMachining: r.PartTraceabilityMachining || '',
+          assignedQc: r.assignedQc || '',
+          assignedPe: r.assignedPe || '',
+          assignedHof: r.assignedHof || '',
+          signSupervisorProduction: r.Sign_SupervisorProduction || '',
+          signSupervisorQuality: r.Sign_SupervisorQuality || '',
+          signProductionEngineer: r.Sign_ProductionEngineer || '',
+          signHofProduction: r.Sign_HOFProduction || '',
+          items: []
+        });
+      }
+
+      const entry = groupedMap.get(key);
+      if (r.MachineNo) entry.machineNos.add(r.MachineNo);
+
+      entry.items.push({
+        id: r.Id,
+        machineNo: r.MachineNo || '',
+        machineName: r.MachineName || '',
+        partNameNo: r.PartNameNo || '',
+        operationDescription: r.OperationDescription || '',
+        operatorName: r.OperatorName || '',
+        produced: r.Produced ?? '',
+        accepted: r.Accepted ?? '',
+        holdNonConformance: r.HoldNonConformance || '',
+        castingReason: r.ReasonForHold_Casting || '',
+        castingQty: r.ReasonForHold_CastingQty ?? '',
+        machiningReason: r.ReasonForHold_Machining || '',
+        machiningQty: r.ReasonForHold_MachiningQty ?? '',
+        mcStopTimeReason: r.McStopTimeReason || '',
+        timeFrom: r.TimeFrom || '',
+        timeTo: r.TimeTo || ''
+      });
+    });
+
+    const formatted = Array.from(groupedMap.values()).map(({ machineNos, ...rest }) => ({
+      ...rest,
+      machineNo: machineNos.size > 0 ? Array.from(machineNos).join(', ') : '-'
+    }));
+
+    return res.status(200).json(formatted);
+  } catch (err) {
+    console.error('Error fetching admin Daily Production records:', err);
+    return res.status(500).json({ error: 'Failed to fetch records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE EXISTING DAILY PRODUCTION REPORT SUBMISSION
+// ============================================================
+const updateDailyProductionRecord = async (req, res) => {
+  const {
+    shiftInchargeName,
+    partTraceabilityMachining,
+    assignedQc,
+    assignedPe,
+    assignedHof,
+    signSupervisorProduction,
+    signSupervisorQuality,
+    signProductionEngineer,
+    signHofProduction,
+    items
+  } = req.body;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'No items provided for update' });
+  }
+
+  const toNullableInt = (val) => {
+    if (val === '' || val === null || val === undefined) return null;
+    const parsed = parseInt(val, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+  };
+
+  const transaction = new sql.Transaction();
+  try {
+    await transaction.begin();
+
+    for (const item of items) {
+      await transaction.request()
+        .input('Id', sql.Int, item.id)
+        .input('PartTraceabilityMachining', sql.NVarChar(100), partTraceabilityMachining || '')
+        .input('ShiftInchargeName', sql.NVarChar(100), shiftInchargeName || '')
+        .input('MachineNo', sql.NVarChar(50), item.machineNo || '')
+        .input('MachineName', sql.NVarChar(100), item.machineName || '')
+        .input('PartNameNo', sql.NVarChar(100), item.partNameNo || '')
+        .input('OperationDescription', sql.NVarChar(255), item.operationDescription || '')
+        .input('OperatorName', sql.NVarChar(100), item.operatorName || '')
+        .input('Produced', sql.Int, toNullableInt(item.produced))
+        .input('Accepted', sql.Int, toNullableInt(item.accepted))
+        .input('HoldNonConformance', sql.NVarChar(100), item.holdNonConformance || '')
+        .input('ReasonForHold_Casting', sql.NVarChar(255), item.castingReason || '')
+        .input('ReasonForHold_CastingQty', sql.Int, toNullableInt(item.castingQty))
+        .input('ReasonForHold_Machining', sql.NVarChar(255), item.machiningReason || '')
+        .input('ReasonForHold_MachiningQty', sql.Int, toNullableInt(item.machiningQty))
+        .input('McStopTimeReason', sql.NVarChar(255), item.mcStopTimeReason || '')
+        .input('TimeFrom', sql.VarChar(10), sanitizeTime(item.timeFrom))
+        .input('TimeTo', sql.VarChar(10), sanitizeTime(item.timeTo))
+        .input('Sign_SupervisorProduction', sql.NVarChar(100), signSupervisorProduction || '')
+        .input('Sign_SupervisorQuality', sql.NVarChar(100), signSupervisorQuality || '')
+        .input('Sign_ProductionEngineer', sql.NVarChar(100), signProductionEngineer || '')
+        .input('Sign_HOFProduction', sql.NVarChar(100), signHofProduction || '')
+        .input('assignedQc', sql.NVarChar(100), assignedQc || '')
+        .input('assignedPe', sql.NVarChar(100), assignedPe || '')
+        .input('assignedHof', sql.NVarChar(100), assignedHof || '')
+        .query(`
+          UPDATE DailyProductionReport
+          SET
+            PartTraceabilityMachining = @PartTraceabilityMachining,
+            ShiftInchargeName = @ShiftInchargeName,
+            MachineNo = @MachineNo,
+            MachineName = @MachineName,
+            PartNameNo = @PartNameNo,
+            OperationDescription = @OperationDescription,
+            OperatorName = @OperatorName,
+            Produced = @Produced,
+            Accepted = @Accepted,
+            HoldNonConformance = @HoldNonConformance,
+            ReasonForHold_Casting = @ReasonForHold_Casting,
+            ReasonForHold_CastingQty = @ReasonForHold_CastingQty,
+            ReasonForHold_Machining = @ReasonForHold_Machining,
+            ReasonForHold_MachiningQty = @ReasonForHold_MachiningQty,
+            McStopTimeReason = @McStopTimeReason,
+            TimeFrom = @TimeFrom,
+            TimeTo = @TimeTo,
+            Sign_SupervisorProduction = @Sign_SupervisorProduction,
+            Sign_SupervisorQuality = @Sign_SupervisorQuality,
+            Sign_ProductionEngineer = @Sign_ProductionEngineer,
+            Sign_HOFProduction = @Sign_HOFProduction,
+            assignedQc = @assignedQc,
+            assignedPe = @assignedPe,
+            assignedHof = @assignedHof
+          WHERE Id = @Id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Daily Production Report updated successfully' });
+  } catch (err) {
+    console.error('Error updating Daily Production Report:', err);
+    try { await transaction.rollback(); } catch (e) {}
+    return res.status(500).json({ error: 'Failed to update Daily Production Report' });
+  }
+};
+
 module.exports = {
   getMachineShopDetails,
   saveDailyProductionReport,
@@ -1127,5 +1332,7 @@ module.exports = {
   getIncharges,
   getPeIncharges,
   getHofIncharges,
-  getLatestOperationDescriptions
+  getLatestOperationDescriptions,
+  getDailyProductionRecordsByDateAndLine,
+  updateDailyProductionRecord
 };

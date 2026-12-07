@@ -13,7 +13,9 @@ const {
   getHofEightDReports,
   signQcEightDApproval,
   signPeEightDApproval,
-  signHofEightDApproval
+  signHofEightDApproval,
+  getAdminEightDRecords,
+  updateAdminEightDRecord
 } = require('../controllers/8DProblemSolvingReportController.js');
 
 // 1. Static literal endpoints MUST come first
@@ -37,5 +39,6 @@ router.post('/8d-report/sign', signEightDApproval);
 
 // 5. Parameterized endpoint (:id) MUST come LAST
 router.get('/8d-report/:id', getEightDReportById);
-
+router.get('/8d-report/admin/records', getAdminEightDRecords);
+router.put('/8d-report/admin/update', updateAdminEightDRecord);
 module.exports = router;

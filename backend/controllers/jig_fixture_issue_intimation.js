@@ -496,10 +496,157 @@ const generateJigFixtureReport = async (req, res) => {
         }
     }
 };
+// ============================================================
+// ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminJigFixtureRecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    if (!shopId || !date || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('reportDate', sql.Date, String(date).split('T')[0]);
+    request.input('lineCode', sql.NVarChar(100), lineCode);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, lineCode, departmentSection,
+        FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
+        jfWhdReferenceNo, shiftTime, natureOfProblem, receivedBy,
+        actionIntimatedBy, actionTakenDetails, toolingObservation,
+        actionTakenBy, timeLost, correctiveActionFeedback, feedbackGivenBy,
+        reasonForUndueDelay, workAndSparesDetails, mexMydouJf,
+        preventiveAction, shiftInchargeSignature
+      FROM JigFixtureIssueIntimation
+      WHERE machineShop = @machineShop
+        AND CONVERT(date, reportDate) = CONVERT(date, @reportDate)
+        AND lineCode = @lineCode
+      ORDER BY id DESC
+    `);
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.id,
+      id: r.id,
+      checklistDate: r.reportDate,
+      lineCode: r.lineCode || '',
+      machineNo: r.lineCode || '-',
+      partName: r.departmentSection || '-',
+      departmentSection: r.departmentSection || '',
+      jfWhdReferenceNo: r.jfWhdReferenceNo || '',
+      shiftTime: r.shiftTime || '',
+      natureOfProblem: r.natureOfProblem || '',
+      receivedBy: r.receivedBy || '',
+      actionIntimatedBy: r.actionIntimatedBy || '',
+      actionTakenDetails: r.actionTakenDetails || '',
+      toolingObservation: r.toolingObservation || '',
+      actionTakenBy: r.actionTakenBy || '',
+      timeLost: r.timeLost || '',
+      correctiveActionFeedback: r.correctiveActionFeedback || '',
+      feedbackGivenBy: r.feedbackGivenBy || '',
+      reasonForUndueDelay: r.reasonForUndueDelay || '',
+      workAndSparesDetails: r.workAndSparesDetails || '',
+      mexMydouJf: r.mexMydouJf || '',
+      preventiveAction: r.preventiveAction || '',
+      shiftInchargeSignature: r.shiftInchargeSignature || '',
+      items: [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error('Error fetching admin jig fixture records:', err);
+    return res.status(500).json({ error: 'Failed to fetch jig fixture records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminJigFixtureRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      departmentSection,
+      jfWhdReferenceNo,
+      shiftTime,
+      natureOfProblem,
+      receivedBy,
+      actionIntimatedBy,
+      actionTakenDetails,
+      toolingObservation,
+      actionTakenBy,
+      timeLost,
+      correctiveActionFeedback,
+      feedbackGivenBy,
+      reasonForUndueDelay,
+      workAndSparesDetails,
+      mexMydouJf,
+      preventiveAction,
+      shiftInchargeSignature,
+    } = req.body;
+
+    if (!id) return res.status(400).json({ error: 'Record id is required' });
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, parseInt(id, 10));
+    request.input('departmentSection', sql.NVarChar(200), departmentSection || '');
+    request.input('jfWhdReferenceNo', sql.NVarChar(100), jfWhdReferenceNo || '');
+    request.input('shiftTime', sql.NVarChar(100), shiftTime || '');
+    request.input('natureOfProblem', sql.NVarChar(sql.MAX), natureOfProblem || '');
+    request.input('receivedBy', sql.NVarChar(200), receivedBy || '');
+    request.input('actionIntimatedBy', sql.NVarChar(200), actionIntimatedBy || '');
+    request.input('actionTakenDetails', sql.NVarChar(sql.MAX), actionTakenDetails || '');
+    request.input('toolingObservation', sql.NVarChar(sql.MAX), toolingObservation || '');
+    request.input('actionTakenBy', sql.NVarChar(200), actionTakenBy || '');
+    request.input('timeLost', sql.NVarChar(100), timeLost || '');
+    request.input('correctiveActionFeedback', sql.NVarChar(sql.MAX), correctiveActionFeedback || '');
+    request.input('feedbackGivenBy', sql.NVarChar(200), feedbackGivenBy || '');
+    request.input('reasonForUndueDelay', sql.NVarChar(sql.MAX), reasonForUndueDelay || '');
+    request.input('workAndSparesDetails', sql.NVarChar(sql.MAX), workAndSparesDetails || '');
+    request.input('mexMydouJf', sql.NVarChar(200), mexMydouJf || '');
+    request.input('preventiveAction', sql.NVarChar(sql.MAX), preventiveAction || '');
+    request.input('shiftInchargeSignature', sql.NVarChar(100), shiftInchargeSignature || '');
+
+    const result = await request.query(`
+      UPDATE JigFixtureIssueIntimation
+      SET
+        departmentSection = @departmentSection,
+        jfWhdReferenceNo = @jfWhdReferenceNo,
+        shiftTime = @shiftTime,
+        natureOfProblem = @natureOfProblem,
+        receivedBy = @receivedBy,
+        actionIntimatedBy = @actionIntimatedBy,
+        actionTakenDetails = @actionTakenDetails,
+        toolingObservation = @toolingObservation,
+        actionTakenBy = @actionTakenBy,
+        timeLost = @timeLost,
+        correctiveActionFeedback = @correctiveActionFeedback,
+        feedbackGivenBy = @feedbackGivenBy,
+        reasonForUndueDelay = @reasonForUndueDelay,
+        workAndSparesDetails = @workAndSparesDetails,
+        mexMydouJf = @mexMydouJf,
+        preventiveAction = @preventiveAction,
+        shiftInchargeSignature = @shiftInchargeSignature
+      WHERE id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Record not found' });
+    }
+
+    return res.status(200).json({ message: 'Jig & Fixture record updated successfully' });
+  } catch (err) {
+    console.error('Error updating jig fixture record:', err);
+    return res.status(500).json({ error: 'Failed to update jig fixture record' });
+  }
+};
 module.exports = {
     getJigFixtureMachineDetails,
     saveJigFixtureIssue,
     getJigFixtureRecord,
-    generateJigFixtureReport
+    generateJigFixtureReport,
+    getAdminJigFixtureRecords,
+    updateAdminJigFixtureRecord
 };

@@ -9,7 +9,9 @@ const {
     saveOperatorAllotment,
     getPendingPEOperatorAllotment,
     signPEOperatorAllotment,
-    generateOperatorAllotmentReport
+    generateOperatorAllotmentReport,
+    getAdminOperatorAllotmentRecords,
+    updateAdminOperatorAllotmentRecord
 } = require('../controllers/operatorAllotmentController');
 
 router.get('/operator-allotment/lines', getOperatorAllotmentLines);
@@ -24,5 +26,6 @@ router.get('/operator-allotment/pe/pending', getPendingPEOperatorAllotment);
 router.get('/operator-allotment/pe/pending/:name', getPendingPEOperatorAllotment);
 
 router.post('/operator-allotment/pe/sign', signPEOperatorAllotment);
-
+router.get('/operator-allotment/admin/records', getAdminOperatorAllotmentRecords);
+router.put('/operator-allotment/admin/update', updateAdminOperatorAllotmentRecord);
 module.exports = router;

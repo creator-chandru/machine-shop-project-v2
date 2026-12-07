@@ -1460,7 +1460,136 @@ const generateEightDPdf = async (req, res) => {
     else res.end();
   }
 };
+// ============================================================
+// 12. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminEightDRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: 'shopId and date are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.NVarChar(50), String(shopId));
+    request.input('reportDate', sql.Date, String(date).split('T')[0]);
+
+    const result = await request.query(`
+      SELECT
+        Id, MachineShop, FORMAT(ReportDate, 'yyyy-MM-dd') AS ReportDate,
+        Shift, Customer, PartName, PartNo, Category, ProblemFoundBy,
+        ProblemDescription, DevelopingSolution, TrialRunDetails,
+        Sign_ShiftIncharge, Sign_QualityHead, Sign_ProductionHead,
+        Sign_HOFProduction, Status
+      FROM EightDProblemSolvingReport
+      WHERE MachineShop = @machineShop
+        AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
+      ORDER BY Id DESC
+    `);
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.Id,
+      id: r.Id,
+      checklistDate: r.ReportDate,
+      lineCode: '-',
+      machineNo: r.PartNo || '-',
+      partName: r.PartName || '-',
+      shift: r.Shift || '1ST',
+      customer: r.Customer || '',
+      partNo: r.PartNo || '',
+      category: r.Category || '',
+      problemFoundBy: r.ProblemFoundBy || '',
+      problemDescription: r.ProblemDescription || '',
+      developingSolution: r.DevelopingSolution || '',
+      trialRunDetails: r.TrialRunDetails || '',
+      signShiftIncharge: r.Sign_ShiftIncharge || '',
+      signQualityHead: r.Sign_QualityHead || '',
+      signProductionHead: r.Sign_ProductionHead || '',
+      signHofProduction: r.Sign_HOFProduction || '',
+      status: r.Status || 'Submitted',
+      items: [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error('Error fetching admin 8D records:', err);
+    return res.status(500).json({ error: 'Failed to fetch 8D records' });
+  }
+};
+
+// ============================================================
+// 13. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminEightDRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      customer,
+      partName,
+      partNo,
+      shift,
+      category,
+      problemFoundBy,
+      problemDescription,
+      developingSolution,
+      trialRunDetails,
+      signShiftIncharge,
+      signQualityHead,
+      signProductionHead,
+      signHofProduction,
+      status,
+    } = req.body;
+
+    if (!id) return res.status(400).json({ error: 'Record id is required' });
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, parseInt(id, 10));
+    request.input('Customer', sql.NVarChar(100), customer || '');
+    request.input('PartName', sql.NVarChar(150), partName || '');
+    request.input('PartNo', sql.NVarChar(100), partNo || '');
+    request.input('Shift', sql.NVarChar(10), shift || '1ST');
+    request.input('Category', sql.NVarChar(50), category || '');
+    request.input('ProblemFoundBy', sql.NVarChar(50), problemFoundBy || '');
+    request.input('ProblemDescription', sql.NVarChar(sql.MAX), problemDescription || '');
+    request.input('DevelopingSolution', sql.NVarChar(sql.MAX), developingSolution || '');
+    request.input('TrialRunDetails', sql.NVarChar(sql.MAX), trialRunDetails || '');
+    request.input('Sign_ShiftIncharge', sql.NVarChar(100), signShiftIncharge || '');
+    request.input('Sign_QualityHead', sql.NVarChar(100), signQualityHead || '');
+    request.input('Sign_ProductionHead', sql.NVarChar(100), signProductionHead || '');
+    request.input('Sign_HOFProduction', sql.NVarChar(100), signHofProduction || '');
+    request.input('Status', sql.NVarChar(50), status || 'Submitted');
+
+    const result = await request.query(`
+      UPDATE EightDProblemSolvingReport
+      SET
+        Customer = @Customer,
+        PartName = @PartName,
+        PartNo = @PartNo,
+        Shift = @Shift,
+        Category = @Category,
+        ProblemFoundBy = @ProblemFoundBy,
+        ProblemDescription = @ProblemDescription,
+        DevelopingSolution = @DevelopingSolution,
+        TrialRunDetails = @TrialRunDetails,
+        Sign_ShiftIncharge = @Sign_ShiftIncharge,
+        Sign_QualityHead = @Sign_QualityHead,
+        Sign_ProductionHead = @Sign_ProductionHead,
+        Sign_HOFProduction = @Sign_HOFProduction,
+        Status = @Status,
+        UpdatedAt = GETDATE()
+      WHERE Id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Record not found' });
+    }
+
+    return res.status(200).json({ message: '8D Report updated successfully' });
+  } catch (err) {
+    console.error('Error updating 8D record:', err);
+    return res.status(500).json({ error: 'Failed to update 8D record' });
+  }
+};
 module.exports = {
   saveEightDReport,
   getEightDReports,
@@ -1473,5 +1602,7 @@ module.exports = {
   getHofEightDReports,
   signQcEightDApproval,
   signPeEightDApproval,
-  signHofEightDApproval
+  signHofEightDApproval,
+  getAdminEightDRecords,
+  updateAdminEightDRecord,
 };

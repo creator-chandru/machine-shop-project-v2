@@ -579,7 +579,108 @@ const generateOperatorAllotmentReport = async (req, res) => {
     if (!res.writableEnded) res.end(); // don't leave a half-sent PDF hanging
   }
 };
+// ============================================================
+// ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminOperatorAllotmentRecords = async (req, res) => {
+  try {
+    const { date, lineCode } = req.query;
+    if (!date || !lineCode) {
+      return res.status(400).json({ error: 'date and lineCode are required' });
+    }
 
+    const cleanDate = cleanDateStr(date);
+    if (!cleanDate) return res.status(400).json({ error: 'Invalid date' });
+
+    const result = await sql.query`
+      SELECT
+        id, lineCode, FORMAT(recordDate, 'yyyy-MM-dd') AS recordDate,
+        shift, oprNo1, oprNo2, oprNo3, oprNo4, oprNo5,
+        proQty, incNo, productEngineer, peStatus, peSignature
+      FROM dbo.OperatorAllotmentSheet
+      WHERE recordDate = CONVERT(date, ${cleanDate})
+        AND lineCode = ${lineCode}
+      ORDER BY id DESC
+    `;
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.id,
+      id: r.id,
+      checklistDate: r.recordDate,
+      lineCode: r.lineCode || '',
+      machineNo: r.lineCode || '-',
+      partName: `Shift ${r.shift}`,
+      shift: r.shift || '1',
+      oprNo1: r.oprNo1 || '',
+      oprNo2: r.oprNo2 || '',
+      oprNo3: r.oprNo3 || '',
+      oprNo4: r.oprNo4 || '',
+      oprNo5: r.oprNo5 || '',
+      proQty: r.proQty || '',
+      incNo: r.incNo || '',
+      productEngineer: r.productEngineer || '',
+      peStatus: r.peStatus || 'Pending',
+      peSignature: r.peSignature || '',
+      items: [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (error) {
+    console.error('getAdminOperatorAllotmentRecords:', error);
+    return res.status(500).json({ error: 'Failed to fetch Operator Allotment records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminOperatorAllotmentRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      shift,
+      oprNo1,
+      oprNo2,
+      oprNo3,
+      oprNo4,
+      oprNo5,
+      proQty,
+      incNo,
+      productEngineer,
+      peStatus,
+      peSignature,
+    } = req.body;
+
+    if (!id) return res.status(400).json({ error: 'Record id is required' });
+
+    const result = await sql.query`
+      UPDATE dbo.OperatorAllotmentSheet
+      SET
+        shift = ${shift || '1'},
+        oprNo1 = ${oprNo1 || null},
+        oprNo2 = ${oprNo2 || null},
+        oprNo3 = ${oprNo3 || null},
+        oprNo4 = ${oprNo4 || null},
+        oprNo5 = ${oprNo5 || null},
+        proQty = ${proQty || null},
+        incNo = ${incNo || null},
+        productEngineer = ${productEngineer || ''},
+        peStatus = ${peStatus || 'Pending'},
+        peSignature = ${peSignature || null},
+        updatedAt = GETDATE()
+      WHERE id = ${parseInt(id, 10)}
+    `;
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Record not found' });
+    }
+
+    return res.status(200).json({ message: 'Operator Allotment updated successfully' });
+  } catch (error) {
+    console.error('updateAdminOperatorAllotmentRecord:', error);
+    return res.status(500).json({ error: 'Failed to update Operator Allotment' });
+  }
+};
 module.exports = {
   getOperatorAllotmentLines,
   getProductManagers,
@@ -588,5 +689,7 @@ module.exports = {
   saveOperatorAllotment,
   getPendingPEOperatorAllotment,
   signPEOperatorAllotment,
-  generateOperatorAllotmentReport
+  generateOperatorAllotmentReport,
+  getAdminOperatorAllotmentRecords,
+  updateAdminOperatorAllotmentRecord
 };

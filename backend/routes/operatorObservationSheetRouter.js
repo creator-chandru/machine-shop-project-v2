@@ -7,7 +7,9 @@ const {
     generateOperatorObservationPDF,
     getPendingObservationsForHof,
     signOperatorObservationHof,
-    getHofUsers
+    getHofUsers,
+    getAdminObservationRecords,
+    updateAdminObservationRecord
 } = require('../controllers/operatorObservationSheetController.js');
 
 // --- QF Values Controller Imports ---
@@ -69,5 +71,8 @@ router.get(
 router.get('/qf-values', getFormSettings);
 router.put('/qf-values', updateFormSettings);
 router.get('/qf-values/history/:formName', getFormQfHistory);
+//Admin editing endpoints
+router.get('/operator-observation-sheet/admin/records', getAdminObservationRecords);
+router.put('/operator-observation-sheet/admin/update', updateAdminObservationRecord);
 
 module.exports = router;

@@ -484,12 +484,144 @@ const signOperatorObservationHof = async (req, res) => {
         return res.status(500).json({ error: 'Failed to approve observation sheet' });
     }
 };
+// ============================================================
+// ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminObservationRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: 'shopId and date are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('testDate', sql.Date, String(date).split('T')[0]);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, employeeName, employeeCode, department,
+        FORMAT(testDate, 'yyyy-MM-dd') AS testDate,
+        marksPercentage, totalMarksObtained, maxMarks, method,
+        sectionId, sectionName, slNo, parameterText, rating, score,
+        operatorFeedback, reviewedBy, approvedBy,
+        FORMAT(reviewDate, 'yyyy-MM-dd') AS reviewDate
+      FROM OperatorObservationSheet
+      WHERE machineShop = @machineShop
+        AND CONVERT(date, testDate) = CONVERT(date, @testDate)
+      ORDER BY employeeCode ASC, sectionId ASC, slNo ASC
+    `);
+
+    const grouped = new Map();
+    (result.recordset || []).forEach((r) => {
+      const key = `${r.employeeCode}_${r.testDate}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          employeeCode: r.employeeCode,
+          employeeName: r.employeeName,
+          department: r.department || '',
+          checklistDate: r.testDate,
+          lineCode: r.department || '-',
+          machineNo: r.employeeCode,
+          partName: r.employeeName,
+          marksPercentage: r.marksPercentage || '',
+          totalMarksObtained: r.totalMarksObtained || 0,
+          maxMarks: r.maxMarks || 125,
+          method: r.method || 'Practical & Demo',
+          operatorFeedback: r.operatorFeedback || '',
+          reviewedBy: r.reviewedBy || '',
+          approvedBy: r.approvedBy || '',
+          reviewDate: r.reviewDate || r.testDate,
+          items: [],
+        });
+      }
+      grouped.get(key).items.push({
+        id: r.id,
+        sectionId: r.sectionId,
+        sectionName: r.sectionName,
+        slNo: r.slNo,
+        parameterText: r.parameterText,
+        rating: r.rating || '',
+        score: r.score ?? 0,
+      });
+    });
+
+    return res.status(200).json(Array.from(grouped.values()));
+  } catch (err) {
+    console.error('Error fetching admin observation records:', err);
+    return res.status(500).json({ error: 'Failed to fetch observation records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminObservationRecord = async (req, res) => {
+  const {
+    employeeName,
+    department,
+    marksPercentage,
+    totalMarksObtained,
+    method,
+    operatorFeedback,
+    reviewedBy,
+    approvedBy,
+    items,
+  } = req.body;
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('employeeName', sql.NVarChar(150), employeeName || '')
+        .input('department', sql.NVarChar(100), department || '')
+        .input('marksPercentage', sql.NVarChar(20), marksPercentage || '')
+        .input('totalMarksObtained', sql.Int, parseInt(totalMarksObtained || 0, 10))
+        .input('method', sql.NVarChar(100), method || 'Practical & Demo')
+        .input('operatorFeedback', sql.NVarChar(sql.MAX), operatorFeedback || '')
+        .input('reviewedBy', sql.NVarChar(100), String(reviewedBy || '').trim())
+        .input('approvedBy', sql.NVarChar(100), String(approvedBy || '').trim())
+        .input('rating', sql.NVarChar(50), item.rating || '')
+        .input('score', sql.Int, parseInt(item.score ?? 0, 10))
+        .query(`
+          UPDATE OperatorObservationSheet
+          SET
+            employeeName = @employeeName,
+            department = @department,
+            marksPercentage = @marksPercentage,
+            totalMarksObtained = @totalMarksObtained,
+            method = @method,
+            operatorFeedback = @operatorFeedback,
+            reviewedBy = @reviewedBy,
+            approvedBy = @approvedBy,
+            rating = @rating,
+            score = @score
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Observation Sheet updated successfully' });
+  } catch (err) {
+    if (transaction) {
+      try { await transaction.rollback(); } catch (_) {}
+    }
+    console.error('Error updating observation record:', err);
+    return res.status(500).json({ error: 'Failed to update observation record' });
+  }
+};
 module.exports = {
     saveOperatorObservationSheet,
     getOperatorObservationSheet,
     generateOperatorObservationPDF,
     getHofUsers,
     getPendingObservationsForHof,
-    signOperatorObservationHof
+    signOperatorObservationHof,
+    getAdminObservationRecords,
+    updateAdminObservationRecord
 };

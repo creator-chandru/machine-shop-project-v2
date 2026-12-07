@@ -7,6 +7,8 @@ const {
   getPePendingBreakdownReports,
   signPeBreakdownReport,
   generateBreakdownPdfReport,
+  getAdminBreakdownRecords,
+  updateAdminBreakdownRecord
 } = require('../controllers/breakDownController.js');
 
 // --- ADDED: QF Values Controller Imports ---
@@ -30,7 +32,9 @@ router.post('/breakdown-intimation-report/sign-pe', signPeBreakdownReport);
 
 // 5. PDF generation for review modal & download
 router.get('/breakdown-intimation-report/report', generateBreakdownPdfReport);
-
+//6. Admin FormEditor endpoints
+router.get('/breakdown-intimation-report/admin/records', getAdminBreakdownRecords);
+router.put('/breakdown-intimation-report/admin/update', updateAdminBreakdownRecord);
 // --- ADDED: QF Values Routes ---
 router.get('/qf-values', getFormSettings);
 router.put('/qf-values', updateFormSettings);

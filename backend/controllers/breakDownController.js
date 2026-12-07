@@ -761,10 +761,166 @@ const generateBreakdownPdfReport = async (req, res) => {
   }
 };
 
+// ============================================================
+// 6. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminBreakdownRecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    if (!shopId || !date || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
+
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('reportDate', sql.Date, String(date).split('T')[0]);
+    request.input('lineCode', sql.NVarChar(100), lineCode);
+
+    const result = await request.query(`
+      SELECT * FROM BreakdownIntimationReport
+      WHERE machineShop = @machineShop
+        AND reportDate = @reportDate
+        AND lineCode = @lineCode
+      ORDER BY id DESC
+    `);
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.id,
+      id: r.id,
+      checklistDate: r.reportDate ? new Date(r.reportDate).toISOString().split('T')[0] : '',
+      lineCode: r.lineCode || '',
+      machineNo: r.machineNo || '',
+      plantName: r.plantName || '',
+      shift: r.shift || 'I',
+      reportTime: r.reportTime || '',
+      categoryMechanical: Boolean(r.categoryMechanical),
+      categoryElectrical: Boolean(r.categoryElectrical),
+      failureDescription: r.failureDescription || '',
+      inchargeSignature: r.inchargeSignature || '',
+      observationStartTime: r.observationStartTime || '',
+      observationDescription: r.observationDescription || '',
+      correctiveActionType: r.correctiveActionType || 'Electrical',
+      correctiveActionDescription: r.correctiveActionDescription || '',
+      workCompletedDate: r.workCompletedDate ? new Date(r.workCompletedDate).toISOString().split('T')[0] : '',
+      workCompletedTime: r.workCompletedTime || '',
+      assignedPeWork: r.assignedPeWork || '',
+      workCompletedSignature: r.workCompletedSignature || '',
+      performanceReportDate: r.performanceReportDate ? new Date(r.performanceReportDate).toISOString().split('T')[0] : '',
+      performanceReportTime: r.performanceReportTime || '',
+      assignedPePerformance: r.assignedPePerformance || '',
+      performanceReportSignature: r.performanceReportSignature || '',
+      timeLossDetailsOt: r.timeLossDetailsOt || '',
+      status: r.status || '',
+      partName: r.plantName || '-',
+      items: [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error('Error fetching admin breakdown records:', err);
+    return res.status(500).json({ error: 'Failed to fetch breakdown records' });
+  }
+};
+
+// ============================================================
+// 7. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminBreakdownRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      plantName,
+      machineNo,
+      shift,
+      reportTime,
+      categoryMechanical,
+      categoryElectrical,
+      failureDescription,
+      inchargeSignature,
+      observationStartTime,
+      observationDescription,
+      correctiveActionType,
+      correctiveActionDescription,
+      workCompletedDate,
+      workCompletedTime,
+      assignedPeWork,
+      workCompletedSignature,
+      performanceReportDate,
+      performanceReportTime,
+      assignedPePerformance,
+      performanceReportSignature,
+      timeLossDetailsOt,
+    } = req.body;
+
+    if (!id) return res.status(400).json({ error: 'Record id is required' });
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, parseInt(id, 10));
+    request.input('plantName', sql.NVarChar(100), plantName || '');
+    request.input('machineNo', sql.NVarChar(100), machineNo || '');
+    request.input('shift', sql.NVarChar(20), shift || 'I');
+    request.input('reportTime', sql.NVarChar(50), reportTime || '');
+    request.input('categoryMechanical', sql.Bit, categoryMechanical ? 1 : 0);
+    request.input('categoryElectrical', sql.Bit, categoryElectrical ? 1 : 0);
+    request.input('failureDescription', sql.NVarChar(sql.MAX), failureDescription || '');
+    request.input('inchargeSignature', sql.NVarChar(200), inchargeSignature || '');
+    request.input('observationStartTime', sql.NVarChar(50), observationStartTime || '');
+    request.input('observationDescription', sql.NVarChar(sql.MAX), observationDescription || '');
+    request.input('correctiveActionType', sql.NVarChar(50), correctiveActionType || 'Electrical');
+    request.input('correctiveActionDescription', sql.NVarChar(sql.MAX), correctiveActionDescription || '');
+    request.input('workCompletedDate', sql.Date, workCompletedDate || null);
+    request.input('workCompletedTime', sql.NVarChar(50), workCompletedTime || '');
+    request.input('assignedPeWork', sql.NVarChar(100), assignedPeWork || '');
+    request.input('workCompletedSignature', sql.NVarChar(200), workCompletedSignature || '');
+    request.input('performanceReportDate', sql.Date, performanceReportDate || null);
+    request.input('performanceReportTime', sql.NVarChar(50), performanceReportTime || '');
+    request.input('assignedPePerformance', sql.NVarChar(100), assignedPePerformance || '');
+    request.input('performanceReportSignature', sql.NVarChar(200), performanceReportSignature || '');
+    request.input('timeLossDetailsOt', sql.NVarChar(sql.MAX), timeLossDetailsOt || '');
+
+    const result = await request.query(`
+      UPDATE BreakdownIntimationReport
+      SET
+        plantName = @plantName,
+        machineNo = @machineNo,
+        shift = @shift,
+        reportTime = @reportTime,
+        categoryMechanical = @categoryMechanical,
+        categoryElectrical = @categoryElectrical,
+        failureDescription = @failureDescription,
+        inchargeSignature = @inchargeSignature,
+        observationStartTime = @observationStartTime,
+        observationDescription = @observationDescription,
+        correctiveActionType = @correctiveActionType,
+        correctiveActionDescription = @correctiveActionDescription,
+        workCompletedDate = @workCompletedDate,
+        workCompletedTime = @workCompletedTime,
+        assignedPeWork = @assignedPeWork,
+        workCompletedSignature = @workCompletedSignature,
+        performanceReportDate = @performanceReportDate,
+        performanceReportTime = @performanceReportTime,
+        assignedPePerformance = @assignedPePerformance,
+        performanceReportSignature = @performanceReportSignature,
+        timeLossDetailsOt = @timeLossDetailsOt
+      WHERE id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Record not found' });
+    }
+
+    return res.status(200).json({ message: 'Breakdown record updated successfully' });
+  } catch (err) {
+    console.error('Error updating breakdown record:', err);
+    return res.status(500).json({ error: 'Failed to update breakdown record' });
+  }
+};
 module.exports = {
   saveBreakdownIntimationReport,
   getBreakdownIntimationReports,
   getPePendingBreakdownReports,
   signPeBreakdownReport,
   generateBreakdownPdfReport,
+  getAdminBreakdownRecords,
+  updateAdminBreakdownRecord
 };

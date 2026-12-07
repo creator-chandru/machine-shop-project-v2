@@ -9,6 +9,8 @@ import {
   Hammer,
   FileSpreadsheet,
   Clock,
+  Activity,
+  UserCheck,
   FileDown,
   Edit3,
   Calendar,
@@ -142,6 +144,30 @@ const FORMS = [
     updateEndpoint: "/api/daily-production-idle-time/admin/update",
     pdfPrefix: "DailyProductionIdleTime",
   },
+  {
+    id: "breakdown-intimation",
+    title: "Breakdown Intimation Report",
+    code: "QF/07/MRO-10",
+    description:
+      "Download date-range PDF reports or edit submitted breakdown intimation reports by date and line code.",
+    icon: Activity,
+    reportEndpoint: "/api/breakdown-intimation-report/report",
+    recordsEndpoint: "/api/breakdown-intimation-report/admin/records",
+    updateEndpoint: "/api/breakdown-intimation-report/admin/update",
+    pdfPrefix: "BreakdownIntimation",
+  },
+  {
+    id: "operator-observation",
+    title: "Operator Observation Sheet",
+    code: "QF/07/MPD-15",
+    description:
+      "Edit submitted operator observation sheets by date.",
+    icon: UserCheck,
+    reportEndpoint: "/api/operator-observation-sheet/report",
+    recordsEndpoint: "/api/operator-observation-sheet/admin/records",
+    updateEndpoint: "/api/operator-observation-sheet/admin/update",
+    pdfPrefix: "OperatorObservation",
+  },
 ];
 
 const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
@@ -222,8 +248,14 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   const handleLoadData = async () => {
     if (!activeEditForm) return;
-    if (!filterDate || !filterLineCode) {
-      triggerToast("Please select both Date and Line Code.", "error");
+    const needsLineCode = activeEditForm.id !== "operator-observation";
+    if (!filterDate || (needsLineCode && !filterLineCode)) {
+      triggerToast(
+        needsLineCode
+          ? "Please select both Date and Line Code."
+          : "Please select Date.",
+        "error"
+      );
       return;
     }
 
@@ -236,7 +268,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       const params = new URLSearchParams({
         shopId: String(shopId),
         date: filterDate,
-        lineCode: filterLineCode,
+        ...(filterLineCode ? { lineCode: filterLineCode } : {}),
       });
 
       const res = await fetch(
@@ -365,6 +397,43 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           peSign: selectedRecord.peSign,
           items: selectedRecord.items,
         };
+      } else if (activeEditForm.id === "breakdown-intimation") {
+        payload = {
+          id: selectedRecord.id,
+          plantName: selectedRecord.plantName,
+          machineNo: selectedRecord.machineNo,
+          shift: selectedRecord.shift,
+          reportTime: selectedRecord.reportTime,
+          categoryMechanical: selectedRecord.categoryMechanical,
+          categoryElectrical: selectedRecord.categoryElectrical,
+          failureDescription: selectedRecord.failureDescription,
+          inchargeSignature: selectedRecord.inchargeSignature,
+          observationStartTime: selectedRecord.observationStartTime,
+          observationDescription: selectedRecord.observationDescription,
+          correctiveActionType: selectedRecord.correctiveActionType,
+          correctiveActionDescription: selectedRecord.correctiveActionDescription,
+          workCompletedDate: selectedRecord.workCompletedDate,
+          workCompletedTime: selectedRecord.workCompletedTime,
+          assignedPeWork: selectedRecord.assignedPeWork,
+          workCompletedSignature: selectedRecord.workCompletedSignature,
+          performanceReportDate: selectedRecord.performanceReportDate,
+          performanceReportTime: selectedRecord.performanceReportTime,
+          assignedPePerformance: selectedRecord.assignedPePerformance,
+          performanceReportSignature: selectedRecord.performanceReportSignature,
+          timeLossDetailsOt: selectedRecord.timeLossDetailsOt,
+        };
+      } else if (activeEditForm.id === "operator-observation") {
+        payload = {
+          employeeName: selectedRecord.employeeName,
+          department: selectedRecord.department,
+          marksPercentage: selectedRecord.marksPercentage,
+          totalMarksObtained: selectedRecord.totalMarksObtained,
+          method: selectedRecord.method,
+          operatorFeedback: selectedRecord.operatorFeedback,
+          reviewedBy: selectedRecord.reviewedBy,
+          approvedBy: selectedRecord.approvedBy,
+          items: selectedRecord.items,
+        };
       } else {
         payload = {
           shiftInchargeName: selectedRecord.shiftInchargeName,
@@ -424,8 +493,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isToolChange = activeEditForm?.id === "tool-change";
   const isDailyProduction = activeEditForm?.id === "daily-production";
   const isIdleTime = activeEditForm?.id === "daily-production-idle-time";
+  const isBreakdown = activeEditForm?.id === "breakdown-intimation";
+  const isObservation = activeEditForm?.id === "operator-observation";
 
-  // Helper to organize Air Gap items into rows by parameter with Shift I/II/III cells
   const getAirGapMatrix = () => {
     if (!selectedRecord?.items) return [];
     const paramOrder = [];
@@ -591,11 +661,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {selectedRecord
                     ? isErrorProofing || isIdleTime
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
+                      : isObservation
+                      ? `Editing Employee: ${selectedRecord.employeeName} (${selectedRecord.employeeCode}) — ${selectedRecord.checklistDate}`
                       : isDailyProduction
                       ? `Editing Line: ${selectedRecord.lineCode} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
-                      : isFourM || isSignificantEvent || isToolChange
+                      : isFourM || isSignificantEvent || isToolChange || isBreakdown
                       ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
+                    : isObservation
+                    ? "Select Date to load submitted observation sheets"
                     : "Select Date & Line Code to load submitted records"}
                 </p>
               </div>
@@ -625,23 +699,25 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       />
                     </div>
 
-                    <div>
-                      <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
-                        Line Code
-                      </label>
-                      <select
-                        value={filterLineCode}
-                        onChange={(e) => setFilterLineCode(e.target.value)}
-                        className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
-                      >
-                        <option value="">Select Line Code</option>
-                        {lineCodes.map((code) => (
-                          <option key={code} value={code}>
-                            {code}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    {!isObservation && (
+                      <div>
+                        <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                          Line Code
+                        </label>
+                        <select
+                          value={filterLineCode}
+                          onChange={(e) => setFilterLineCode(e.target.value)}
+                          className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
+                        >
+                          <option value="">Select Line Code</option>
+                          {lineCodes.map((code) => (
+                            <option key={code} value={code}>
+                              {code}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -657,8 +733,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {/* Step 2: Row-by-Row Submission Preview */}
                   {hasSearched && !isLoadingRecords && recordsList.length === 0 && (
                     <div className="text-center py-10 text-gray-500 font-semibold">
-                      No submissions found for Date {filterDate} and Line{" "}
-                      {filterLineCode}.
+                      No submissions found for Date {filterDate}
+                      {!isObservation && ` and Line ${filterLineCode}`}.
                     </div>
                   )}
 
@@ -672,6 +748,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 ? "Machines"
                                 : isIdleTime
                                 ? "Line Code"
+                                : isObservation
+                                ? "Emp Code"
                                 : "Machine No"}
                             </th>
                             {(isPreOp ||
@@ -683,7 +761,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             {(isFourM ||
                               isSignificantEvent ||
                               isToolChange ||
-                              isDailyProduction) && (
+                              isDailyProduction ||
+                              isBreakdown) && (
                               <th className="p-3 border-b">Shift</th>
                             )}
                             {isSignificantEvent && (
@@ -699,12 +778,27 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <th className="p-3 border-b">Shifts Recorded</th>
                               </>
                             )}
-                            <th className="p-3 border-b">Part Name</th>
+                            <th className="p-3 border-b">
+                              {isObservation ? "Employee Name" : isBreakdown ? "Plant Name" : "Part Name"}
+                            </th>
                             {isIdleTime && (
                               <>
                                 <th className="p-3 border-b">Brake Type</th>
                                 <th className="p-3 border-b">Shift Incharge (I / II / III)</th>
                                 <th className="p-3 border-b">PE Status (I / II / III)</th>
+                              </>
+                            )}
+                            {isBreakdown && (
+                              <>
+                                <th className="p-3 border-b">Failure Description</th>
+                                <th className="p-3 border-b">Status</th>
+                              </>
+                            )}
+                            {isObservation && (
+                              <>
+                                <th className="p-3 border-b">Department</th>
+                                <th className="p-3 border-b">Marks %</th>
+                                <th className="p-3 border-b">Approved By</th>
                               </>
                             )}
                             {(isErrorProofing || isFourM || isDailyProduction) && (
@@ -718,7 +812,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               !isSignificantEvent &&
                               !isToolChange &&
                               !isDailyProduction &&
-                              !isIdleTime && (
+                              !isIdleTime &&
+                              !isBreakdown &&
+                              !isObservation && (
                                 <th className="p-3 border-b">
                                   {isPreOp ? "Operator" : "Shift Incharge"}
                                 </th>
@@ -787,7 +883,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 {(isFourM ||
                                   isSignificantEvent ||
                                   isToolChange ||
-                                  isDailyProduction) && (
+                                  isDailyProduction ||
+                                  isBreakdown) && (
                                   <td className="p-3 font-bold text-orange-600">
                                     Shift {rec.shift}
                                   </td>
@@ -829,6 +926,25 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     </td>
                                   </>
                                 )}
+                                {isBreakdown && (
+                                  <>
+                                    <td className="p-3 max-w-[220px] truncate">
+                                      {rec.failureDescription || "-"}
+                                    </td>
+                                    <td className="p-3 font-semibold text-orange-600">
+                                      {rec.status || "-"}
+                                    </td>
+                                  </>
+                                )}
+                                {isObservation && (
+                                  <>
+                                    <td className="p-3">{rec.department || "-"}</td>
+                                    <td className="p-3 font-bold">{rec.marksPercentage || "-"}</td>
+                                    <td className="p-3 font-semibold text-green-700">
+                                      {rec.approvedBy || "Pending"}
+                                    </td>
+                                  </>
+                                )}
                                 {(isErrorProofing || isFourM || isDailyProduction) && (
                                   <td className="p-3 font-semibold text-gray-700">
                                     {rec.items?.length || 0} items
@@ -844,7 +960,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   !isSignificantEvent &&
                                   !isToolChange &&
                                   !isDailyProduction &&
-                                  !isIdleTime && (
+                                  !isIdleTime &&
+                                  !isBreakdown &&
+                                  !isObservation && (
                                     <td className="p-3 text-green-700 font-semibold">
                                       {isPreOp
                                         ? rec.operatorSignature || "Pending"
@@ -976,16 +1094,19 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
 
                     <div className="flex flex-wrap gap-4 text-xs font-bold text-gray-700">
                       <span>LINE: {selectedRecord.lineCode}</span>
-                      {!isErrorProofing && !isDailyProduction && !isIdleTime && (
+                      {!isErrorProofing && !isDailyProduction && !isIdleTime && !isObservation && (
                         <span>M/C: {selectedRecord.machineNo}</span>
                       )}
                       {(isFourM ||
                         isSignificantEvent ||
                         isToolChange ||
-                        isDailyProduction) && (
+                        isDailyProduction ||
+                        isBreakdown) && (
                         <span>SHIFT: {selectedRecord.shift}</span>
                       )}
-                      <span>PART: {selectedRecord.partName}</span>
+                      <span>
+                        {isObservation ? `EMP: ${selectedRecord.employeeName}` : `PART: ${selectedRecord.partName}`}
+                      </span>
                     </div>
                   </div>
 
@@ -1505,6 +1626,453 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             setSelectedRecord((prev) => ({
                               ...prev,
                               brakeType: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
+                  ) : isBreakdown ? (
+                    <div className="space-y-4 mb-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Plant Name
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.plantName || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({ ...prev, plantName: e.target.value }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Machine No
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.machineNo || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({ ...prev, machineNo: e.target.value }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Shift
+                          </label>
+                          <select
+                            value={selectedRecord.shift || "I"}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({ ...prev, shift: e.target.value }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          >
+                            <option value="I">I</option>
+                            <option value="II">II</option>
+                            <option value="III">III</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Report Time
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.reportTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({ ...prev, reportTime: e.target.value }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex gap-6 items-center">
+                        <label className="flex items-center gap-2 text-xs font-bold text-gray-700 uppercase">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedRecord.categoryMechanical)}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                categoryMechanical: e.target.checked,
+                              }))
+                            }
+                          />
+                          Mechanical
+                        </label>
+                        <label className="flex items-center gap-2 text-xs font-bold text-gray-700 uppercase">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedRecord.categoryElectrical)}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                categoryElectrical: e.target.checked,
+                              }))
+                            }
+                          />
+                          Electrical
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Failure Description
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={selectedRecord.failureDescription || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                failureDescription: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Incharge Signature
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.inchargeSignature || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                inchargeSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Observation Start Time
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.observationStartTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                observationStartTime: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Observation Description
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={selectedRecord.observationDescription || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                observationDescription: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Corrective Action Type
+                          </label>
+                          <select
+                            value={selectedRecord.correctiveActionType || "Electrical"}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                correctiveActionType: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          >
+                            <option value="Electrical">Electrical</option>
+                            <option value="Mechanical">Mechanical</option>
+                            <option value="Service">Service</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Corrective Action Description
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={selectedRecord.correctiveActionDescription || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                correctiveActionDescription: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Work Completed Date
+                          </label>
+                          <input
+                            type="date"
+                            value={selectedRecord.workCompletedDate || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                workCompletedDate: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Work Completed Time
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.workCompletedTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                workCompletedTime: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Assigned PE (Work)
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.assignedPeWork || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                assignedPeWork: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Work Completed PE Sign
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.workCompletedSignature || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                workCompletedSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Performance Date
+                          </label>
+                          <input
+                            type="date"
+                            value={selectedRecord.performanceReportDate || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                performanceReportDate: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Performance Time
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.performanceReportTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                performanceReportTime: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Assigned PE (Perf)
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.assignedPePerformance || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                assignedPePerformance: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Performance PE Sign
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.performanceReportSignature || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                performanceReportSignature: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Details of OT
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.timeLossDetailsOt || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              timeLossDetailsOt: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
+                  ) : isObservation ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Employee Name
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.employeeName || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              employeeName: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Department
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.department || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              department: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Marks %
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.marksPercentage || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              marksPercentage: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Reviewed By
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.reviewedBy || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              reviewedBy: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Approved By
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.approvedBy || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              approvedBy: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Operator Feedback
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.operatorFeedback || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              operatorFeedback: e.target.value,
                             }))
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
@@ -2576,6 +3144,58 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   />
                                 </td>
                               ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isObservation && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-12">Sl</th>
+                            <th className="border border-gray-800 p-2 text-left">Section</th>
+                            <th className="border border-gray-800 p-2 text-left">Parameter</th>
+                            <th className="border border-gray-800 p-2 w-36">Rating</th>
+                            <th className="border border-gray-800 p-2 w-20">Score</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">{item.slNo}</td>
+                              <td className="border border-gray-800 p-2 text-left text-gray-600">
+                                {item.sectionName}
+                              </td>
+                              <td className="border border-gray-800 p-2 text-left font-medium">
+                                {item.parameterText}
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.rating || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "rating", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-semibold"
+                                >
+                                  <option value="">Select</option>
+                                  <option value="followed">Followed</option>
+                                  <option value="partiallyFollowed">Partially Followed</option>
+                                  <option value="notFollowed">Not Followed</option>
+                                  <option value="notAware">Not Aware</option>
+                                </select>
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="number"
+                                  value={item.score ?? 0}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "score", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
                             </tr>
                           ))}
                         </tbody>

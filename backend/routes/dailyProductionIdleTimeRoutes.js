@@ -11,7 +11,9 @@ const {
   getPendingPEIdleTimeData,
   signPEApproval,
   generateIdleTimeReport,
-  generateIdleTimeDayReport // <--- Add single-day report generator
+  generateIdleTimeDayReport, // <--- Add single-day report generator
+  getAdminIdleTimeRecords,
+  updateAdminIdleTimeRecord
 } = require('../controllers/dailyProductionIdleTimeController.js');
 
 // Master data (line codes / part names) 
@@ -39,7 +41,9 @@ router.get('/daily-production-idle-time/report', (req, res) =>
     ? generateIdleTimeReport(req, res)
     : generateIdleTimeDayReport(req, res)
 );
-
+// Admin FormEditor endpoints
+router.get('/daily-production-idle-time/admin/records', getAdminIdleTimeRecords);
+router.put('/daily-production-idle-time/admin/update', updateAdminIdleTimeRecord);
 // Load saved report for shopId + date (+ lineCode)
 router.get('/daily-production-idle-time', getDailyProductionIdleTime);
 

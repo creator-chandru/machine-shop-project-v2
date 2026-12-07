@@ -1267,6 +1267,170 @@ const getDailyProductionIdleTimeQfHistory = async (req, res) => {
 };
 
 // ============================================================
+// 12. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminIdleTimeRecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    const parsedShopId = validShopId(shopId);
+    const reportDate = cleanDateStr(date);
+
+    if (!parsedShopId || !reportDate || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
+
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parsedShopId);
+    request.input('reportDate', sql.NVarChar(50), reportDate);
+    request.input('lineCode', sql.NVarChar(50), lineCode);
+
+    const result = await request.query(`
+      SELECT * FROM ${TABLE}
+      WHERE MachineShop = @machineShop
+        AND ReportDate = CONVERT(date, @reportDate)
+        AND LineCode = @lineCode
+      ORDER BY Id ASC
+    `);
+
+    const s = (v) => (v != null ? String(v) : '');
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.Id,
+      id: r.Id,
+      checklistDate: cleanDateStr(r.ReportDate),
+      lineCode: r.LineCode || '',
+      machineNo: r.LineCode || '-',
+      partName: r.PartName || '',
+      brakeType: r.BrakeType || '',
+      capacity: {
+        shift1: s(r.Capacity_Shift1),
+        shift2: s(r.Capacity_Shift2),
+        shift3: s(r.Capacity_Shift3)
+      },
+      actualProd: {
+        lh: {
+          shift1: s(r.ActualProd_LH_Shift1),
+          shift2: s(r.ActualProd_LH_Shift2),
+          shift3: s(r.ActualProd_LH_Shift3)
+        },
+        rh: {
+          shift1: s(r.ActualProd_RH_Shift1),
+          shift2: s(r.ActualProd_RH_Shift2),
+          shift3: s(r.ActualProd_RH_Shift3)
+        }
+      },
+      manpower: {
+        shift1: s(r.Manpower_Shift1),
+        shift2: s(r.Manpower_Shift2),
+        shift3: s(r.Manpower_Shift3)
+      },
+      signatures: {
+        shift1: r.ShiftInchargeSign_Shift1 || '',
+        shift2: r.ShiftInchargeSign_Shift2 || '',
+        shift3: r.ShiftInchargeSign_Shift3 || ''
+      },
+      assignedPe: {
+        shift1: r.assignedPe_Shift1 || '',
+        shift2: r.assignedPe_Shift2 || '',
+        shift3: r.assignedPe_Shift3 || ''
+      },
+      peSign: {
+        shift1: r.SignPE_Shift1 || '',
+        shift2: r.SignPE_Shift2 || '',
+        shift3: r.SignPE_Shift3 || ''
+      },
+      items: LOSS_REASONS.map((loss) => ({
+        id: loss.id,
+        category: loss.category,
+        name: loss.name,
+        shift1: s(r[`Loss${loss.id}_Shift1`]),
+        shift2: s(r[`Loss${loss.id}_Shift2`]),
+        shift3: s(r[`Loss${loss.id}_Shift3`])
+      }))
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error('Error fetching admin idle time records:', err);
+    return res.status(500).json({ error: 'Failed to fetch idle time records' });
+  }
+};
+
+// ============================================================
+// 13. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminIdleTimeRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      brakeType,
+      capacity,
+      actualProd,
+      manpower,
+      signatures,
+      assignedPe,
+      peSign,
+      items
+    } = req.body;
+
+    if (!id) {
+      return res.status(400).json({ error: 'Record id is required' });
+    }
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, toInt(id));
+    request.input('BrakeType', sql.NVarChar(20), String(brakeType || '').trim());
+
+    const setClauses = ['BrakeType = @BrakeType'];
+
+    SHIFT_NUMS.forEach((n) => {
+      const k = `shift${n}`;
+      request.input(`Capacity_Shift${n}`, sql.Int, toInt(capacity?.[k]));
+      request.input(`ActualProd_LH_Shift${n}`, sql.Int, toInt(actualProd?.lh?.[k]));
+      request.input(`ActualProd_RH_Shift${n}`, sql.Int, toInt(actualProd?.rh?.[k]));
+      request.input(`Manpower_Shift${n}`, sql.Int, toInt(manpower?.[k]));
+      request.input(`ShiftInchargeSign_Shift${n}`, sql.NVarChar(100), String(signatures?.[k] || '').trim());
+      request.input(`assignedPe_Shift${n}`, sql.NVarChar(100), String(assignedPe?.[k] || '').trim());
+      request.input(`SignPE_Shift${n}`, sql.NVarChar(100), String(peSign?.[k] || '').trim());
+
+      setClauses.push(
+        `Capacity_Shift${n} = @Capacity_Shift${n}`,
+        `ActualProd_LH_Shift${n} = @ActualProd_LH_Shift${n}`,
+        `ActualProd_RH_Shift${n} = @ActualProd_RH_Shift${n}`,
+        `Manpower_Shift${n} = @Manpower_Shift${n}`,
+        `ShiftInchargeSign_Shift${n} = @ShiftInchargeSign_Shift${n}`,
+        `assignedPe_Shift${n} = @assignedPe_Shift${n}`,
+        `SignPE_Shift${n} = @SignPE_Shift${n}`
+      );
+    });
+
+    (items || []).forEach((item) => {
+      const lossId = toInt(item.id);
+      if (!lossId) return;
+      SHIFT_NUMS.forEach((n) => {
+        const param = `Loss${lossId}_Shift${n}`;
+        request.input(param, sql.Float, toFloat(item[`shift${n}`]));
+        setClauses.push(`${param} = @${param}`);
+      });
+    });
+
+    const result = await request.query(`
+      UPDATE ${TABLE}
+      SET ${setClauses.join(', ')}
+      WHERE Id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Record not found' });
+    }
+
+    return res.status(200).json({ message: 'Record updated successfully' });
+  } catch (err) {
+    console.error('Error updating admin idle time record:', err);
+    return res.status(500).json({ error: 'Failed to update idle time record' });
+  }
+};
+// ============================================================
 // EXPORTS
 // ============================================================
 module.exports = {
@@ -1280,5 +1444,7 @@ module.exports = {
   signPEApproval,
   generateIdleTimeReport,
   generateIdleTimeDayReport,
-  getDailyProductionIdleTimeQfHistory
+  getDailyProductionIdleTimeQfHistory,
+  getAdminIdleTimeRecords,
+  updateAdminIdleTimeRecord
 };

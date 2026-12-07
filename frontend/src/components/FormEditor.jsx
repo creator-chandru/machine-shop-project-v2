@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Hammer,
   FileSpreadsheet,
+  Clock,
   FileDown,
   Edit3,
   Calendar,
@@ -128,6 +129,18 @@ const FORMS = [
     recordsEndpoint: "/api/daily-production-report/admin/records",
     updateEndpoint: "/api/daily-production-report/admin/update",
     pdfPrefix: "DailyProduction",
+  },
+  {
+    id: "daily-production-idle-time",
+    title: "Daily Production & Idle Time",
+    code: "QF/07/MPD-10",
+    description:
+      "Download date-range PDF reports or edit submitted daily production & idle time reports by date and line code.",
+    icon: Clock,
+    reportEndpoint: "/api/daily-production-idle-time/report",
+    recordsEndpoint: "/api/daily-production-idle-time/admin/records",
+    updateEndpoint: "/api/daily-production-idle-time/admin/update",
+    pdfPrefix: "DailyProductionIdleTime",
   },
 ];
 
@@ -340,6 +353,18 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           assignedQc: selectedRecord.assignedQc,
           items: selectedRecord.items,
         };
+      } else if (activeEditForm.id === "daily-production-idle-time") {
+        payload = {
+          id: selectedRecord.id,
+          brakeType: selectedRecord.brakeType,
+          capacity: selectedRecord.capacity,
+          actualProd: selectedRecord.actualProd,
+          manpower: selectedRecord.manpower,
+          signatures: selectedRecord.signatures,
+          assignedPe: selectedRecord.assignedPe,
+          peSign: selectedRecord.peSign,
+          items: selectedRecord.items,
+        };
       } else {
         payload = {
           shiftInchargeName: selectedRecord.shiftInchargeName,
@@ -398,6 +423,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isSignificantEvent = activeEditForm?.id === "significant-event";
   const isToolChange = activeEditForm?.id === "tool-change";
   const isDailyProduction = activeEditForm?.id === "daily-production";
+  const isIdleTime = activeEditForm?.id === "daily-production-idle-time";
 
   // Helper to organize Air Gap items into rows by parameter with Shift I/II/III cells
   const getAirGapMatrix = () => {
@@ -563,7 +589,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                 </h3>
                 <p className="text-xs text-gray-400">
                   {selectedRecord
-                    ? isErrorProofing
+                    ? isErrorProofing || isIdleTime
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
                       : isDailyProduction
                       ? `Editing Line: ${selectedRecord.lineCode} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
@@ -644,6 +670,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             <th className="p-3 border-b">
                               {isErrorProofing || isDailyProduction
                                 ? "Machines"
+                                : isIdleTime
+                                ? "Line Code"
                                 : "Machine No"}
                             </th>
                             {(isPreOp ||
@@ -672,6 +700,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               </>
                             )}
                             <th className="p-3 border-b">Part Name</th>
+                            {isIdleTime && (
+                              <>
+                                <th className="p-3 border-b">Brake Type</th>
+                                <th className="p-3 border-b">Shift Incharge (I / II / III)</th>
+                                <th className="p-3 border-b">PE Status (I / II / III)</th>
+                              </>
+                            )}
                             {(isErrorProofing || isFourM || isDailyProduction) && (
                               <th className="p-3 border-b">Rows</th>
                             )}
@@ -682,7 +717,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               !isFourM &&
                               !isSignificantEvent &&
                               !isToolChange &&
-                              !isDailyProduction && (
+                              !isDailyProduction &&
+                              !isIdleTime && (
                                 <th className="p-3 border-b">
                                   {isPreOp ? "Operator" : "Shift Incharge"}
                                 </th>
@@ -778,6 +814,21 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   </>
                                 )}
                                 <td className="p-3">{rec.partName || "-"}</td>
+                                {isIdleTime && (
+                                  <>
+                                    <td className="p-3 font-semibold">{rec.brakeType || "-"}</td>
+                                    <td className="p-3 text-xs font-semibold text-green-700">
+                                      {[1, 2, 3]
+                                        .map((n) => rec.signatures?.[`shift${n}`] || "-")
+                                        .join(" / ")}
+                                    </td>
+                                    <td className="p-3 text-xs font-semibold text-gray-700">
+                                      {[1, 2, 3]
+                                        .map((n) => rec.peSign?.[`shift${n}`] || "Pending")
+                                        .join(" / ")}
+                                    </td>
+                                  </>
+                                )}
                                 {(isErrorProofing || isFourM || isDailyProduction) && (
                                   <td className="p-3 font-semibold text-gray-700">
                                     {rec.items?.length || 0} items
@@ -792,7 +843,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   !isFourM &&
                                   !isSignificantEvent &&
                                   !isToolChange &&
-                                  !isDailyProduction && (
+                                  !isDailyProduction &&
+                                  !isIdleTime && (
                                     <td className="p-3 text-green-700 font-semibold">
                                       {isPreOp
                                         ? rec.operatorSignature || "Pending"
@@ -924,7 +976,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
 
                     <div className="flex flex-wrap gap-4 text-xs font-bold text-gray-700">
                       <span>LINE: {selectedRecord.lineCode}</span>
-                      {!isErrorProofing && !isDailyProduction && (
+                      {!isErrorProofing && !isDailyProduction && !isIdleTime && (
                         <span>M/C: {selectedRecord.machineNo}</span>
                       )}
                       {(isFourM ||
@@ -1440,6 +1492,25 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                         </div>
                       </div>
                     </>
+                  ) : isIdleTime ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Brake Type (ABS / NABS)
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.brakeType || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              brakeType: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                       {!isErrorProofing && (
@@ -2396,6 +2467,115 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   className="w-full text-center border border-gray-300 rounded py-1 px-0.5"
                                 />
                               </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isIdleTime && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 text-left">Parameter</th>
+                            <th className="border border-gray-800 p-2 w-32">Shift I</th>
+                            <th className="border border-gray-800 p-2 w-32">Shift II</th>
+                            <th className="border border-gray-800 p-2 w-32">Shift III</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[
+                            { label: "Capacity Qty (Sets)", group: "capacity" },
+                            { label: "Actual Prod Qty (LH)", group: "actualProd", sub: "lh" },
+                            { label: "Actual Prod Qty (RH)", group: "actualProd", sub: "rh" },
+                            { label: "No of Manpower", group: "manpower" },
+                          ].map((row) => (
+                            <tr key={row.label}>
+                              <td className="border border-gray-800 p-2 text-left font-bold bg-gray-50">
+                                {row.label}
+                              </td>
+                              {["shift1", "shift2", "shift3"].map((sh) => {
+                                const val = row.sub
+                                  ? selectedRecord[row.group]?.[row.sub]?.[sh] ?? ""
+                                  : selectedRecord[row.group]?.[sh] ?? "";
+                                return (
+                                  <td key={sh} className="border border-gray-800 p-1">
+                                    <input
+                                      type="number"
+                                      value={val}
+                                      onChange={(e) =>
+                                        setSelectedRecord((prev) => ({
+                                          ...prev,
+                                          [row.group]: row.sub
+                                            ? {
+                                                ...prev[row.group],
+                                                [row.sub]: {
+                                                  ...prev[row.group]?.[row.sub],
+                                                  [sh]: e.target.value,
+                                                },
+                                              }
+                                            : {
+                                                ...prev[row.group],
+                                                [sh]: e.target.value,
+                                              },
+                                        }))
+                                      }
+                                      className="w-full text-center border border-gray-300 rounded py-1 px-1.5"
+                                    />
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+
+                          {[
+                            { label: "Section Incharge Sign", group: "signatures" },
+                            { label: "Assigned PE", group: "assignedPe" },
+                            { label: "PE Sign", group: "peSign" },
+                          ].map((row) => (
+                            <tr key={row.label}>
+                              <td className="border border-gray-800 p-2 text-left font-bold bg-gray-50">
+                                {row.label}
+                              </td>
+                              {["shift1", "shift2", "shift3"].map((sh) => (
+                                <td key={sh} className="border border-gray-800 p-1">
+                                  <input
+                                    type="text"
+                                    value={selectedRecord[row.group]?.[sh] ?? ""}
+                                    onChange={(e) =>
+                                      setSelectedRecord((prev) => ({
+                                        ...prev,
+                                        [row.group]: {
+                                          ...prev[row.group],
+                                          [sh]: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full text-center border border-gray-300 rounded py-1 px-1.5"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 text-left font-medium">
+                                {item.id}. [{item.category}] {item.name}
+                              </td>
+                              {["shift1", "shift2", "shift3"].map((sh) => (
+                                <td key={sh} className="border border-gray-800 p-1">
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    value={item[sh] ?? ""}
+                                    onChange={(e) =>
+                                      handleItemChange(item.id, sh, e.target.value)
+                                    }
+                                    className="w-full text-center border border-gray-300 rounded py-1 px-1.5"
+                                  />
+                                </td>
+                              ))}
                             </tr>
                           ))}
                         </tbody>

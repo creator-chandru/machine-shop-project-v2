@@ -5,6 +5,7 @@ import {
   ShieldAlert,
   Gauge,
   RefreshCw,
+  AlertTriangle,
   FileDown,
   Edit3,
   Calendar,
@@ -89,6 +90,18 @@ const FORMS = [
     recordsEndpoint: "/api/four-m-change-monitoring/admin/records",
     updateEndpoint: "/api/four-m-change-monitoring/admin/update",
     pdfPrefix: "4M_Change",
+  },
+  {
+    id: "significant-event",
+    title: "Record of Significant Event",
+    code: "QF/07/MPD-02",
+    description:
+      "Download date-range PDF reports or edit submitted significant event records by date and line code.",
+    icon: AlertTriangle,
+    reportEndpoint: "/api/significant-event-report",
+    recordsEndpoint: "/api/significant-event-record/admin/records",
+    updateEndpoint: "/api/significant-event-record/admin/update",
+    pdfPrefix: "SignificantEvent",
   },
 ];
 
@@ -260,9 +273,32 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           productionSignatures: selectedRecord.productionSignatures,
           items: selectedRecord.items,
         };
-      } else {
+      } else if (activeEditForm.id === "four-m") {
         payload = {
           hodSign: selectedRecord.hodSign,
+          items: selectedRecord.items,
+        };
+      } else {
+        payload = {
+          event: selectedRecord.event,
+          opNo: selectedRecord.opNo,
+          fromTime: selectedRecord.fromTime,
+          toTime: selectedRecord.toTime,
+          castingBeforePart1: selectedRecord.castingBeforePart1,
+          castingBeforePart2: selectedRecord.castingBeforePart2,
+          castingBeforePart3: selectedRecord.castingBeforePart3,
+          castingAfterPart1: selectedRecord.castingAfterPart1,
+          castingAfterPart2: selectedRecord.castingAfterPart2,
+          castingAfterPart3: selectedRecord.castingAfterPart3,
+          machiningBeforePart1: selectedRecord.machiningBeforePart1,
+          machiningBeforePart2: selectedRecord.machiningBeforePart2,
+          machiningBeforePart3: selectedRecord.machiningBeforePart3,
+          machiningAfterPart1: selectedRecord.machiningAfterPart1,
+          machiningAfterPart2: selectedRecord.machiningAfterPart2,
+          machiningAfterPart3: selectedRecord.machiningAfterPart3,
+          prodnIncharge: selectedRecord.prodnIncharge,
+          qcIncharge: selectedRecord.qcIncharge,
+          prodnHofSign: selectedRecord.prodnHofSign,
           items: selectedRecord.items,
         };
       }
@@ -276,9 +312,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
         body: JSON.stringify(payload),
       });
 
-      if (!res.ok) throw new Error("Failed to update checksheet.");
+      if (!res.ok) throw new Error("Failed to update record.");
 
-      triggerToast("Checksheet updated successfully!", "success");
+      triggerToast("Record updated successfully!", "success");
       setSelectedRecord(null);
       handleLoadData();
     } catch (err) {
@@ -307,6 +343,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isErrorProofing = activeEditForm?.id === "error-proofing";
   const isAirGap = activeEditForm?.id === "air-gap";
   const isFourM = activeEditForm?.id === "four-m";
+  const isSignificantEvent = activeEditForm?.id === "significant-event";
 
   // Helper to organize Air Gap items into rows by parameter with Shift I/II/III cells
   const getAirGapMatrix = () => {
@@ -470,7 +507,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {selectedRecord
                     ? isErrorProofing
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
-                      : isFourM
+                      : isFourM || isSignificantEvent
                       ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
                     : "Select Date & Line Code to load submitted records"}
@@ -547,11 +584,14 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             <th className="p-3 border-b">
                               {isErrorProofing ? "Machines" : "Machine No"}
                             </th>
-                            {(isPreOp || isLevel1) && (
+                            {(isPreOp || isLevel1 || isSignificantEvent) && (
                               <th className="p-3 border-b">OP No</th>
                             )}
-                            {isFourM && (
+                            {(isFourM || isSignificantEvent) && (
                               <th className="p-3 border-b">Shift</th>
+                            )}
+                            {isSignificantEvent && (
+                              <th className="p-3 border-b">Event</th>
                             )}
                             {isAirGap && (
                               <>
@@ -567,7 +607,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             {isPreOp && (
                               <th className="p-3 border-b">Submitted At</th>
                             )}
-                            {!isAirGap && !isFourM && (
+                            {!isAirGap && !isFourM && !isSignificantEvent && (
                               <th className="p-3 border-b">
                                 {isPreOp ? "Operator" : "Shift Incharge"}
                               </th>
@@ -580,6 +620,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             {isFourM && (
                               <th className="p-3 border-b">HOD Status</th>
                             )}
+                            {isSignificantEvent && (
+                              <th className="p-3 border-b">HOF Status</th>
+                            )}
                             <th className="p-3 border-b text-center">Action</th>
                           </tr>
                         </thead>
@@ -591,6 +634,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             const isHodApproved = /^Approved\s*\(/i.test(
                               rec.hodSign || ""
                             );
+                            const isHofApproved = /^Approved\s*\(/i.test(
+                              rec.prodnHofSign || ""
+                            );
                             return (
                               <tr
                                 key={rec.key}
@@ -600,12 +646,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <td className="p-3 font-bold text-gray-900">
                                   {rec.machineNo}
                                 </td>
-                                {(isPreOp || isLevel1) && (
+                                {(isPreOp || isLevel1 || isSignificantEvent) && (
                                   <td className="p-3">{rec.opNo || "-"}</td>
                                 )}
-                                {isFourM && (
+                                {(isFourM || isSignificantEvent) && (
                                   <td className="p-3 font-bold text-orange-600">
                                     Shift {rec.shift}
+                                  </td>
+                                )}
+                                {isSignificantEvent && (
+                                  <td className="p-3 max-w-[220px] truncate">
+                                    {rec.event || "-"}
                                   </td>
                                 )}
                                 {isAirGap && (
@@ -630,7 +681,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     {rec.createdAt}
                                   </td>
                                 )}
-                                {!isAirGap && !isFourM && (
+                                {!isAirGap && !isFourM && !isSignificantEvent && (
                                   <td className="p-3 text-green-700 font-semibold">
                                     {isPreOp
                                       ? rec.operatorSignature || "Pending"
@@ -659,6 +710,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     }`}
                                   >
                                     {rec.hodSign || "Pending"}
+                                  </td>
+                                )}
+                                {isSignificantEvent && (
+                                  <td
+                                    className={`p-3 font-semibold ${
+                                      isHofApproved
+                                        ? "text-green-700"
+                                        : "text-orange-600"
+                                    }`}
+                                  >
+                                    {rec.prodnHofSign || "Pending"}
                                   </td>
                                 )}
                                 <td className="p-3 text-center">
@@ -698,7 +760,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       {!isErrorProofing && (
                         <span>M/C: {selectedRecord.machineNo}</span>
                       )}
-                      {isFourM && <span>SHIFT: {selectedRecord.shift}</span>}
+                      {(isFourM || isSignificantEvent) && (
+                        <span>SHIFT: {selectedRecord.shift}</span>
+                      )}
                       <span>PART: {selectedRecord.partName}</span>
                     </div>
                   </div>
@@ -758,6 +822,135 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                         />
                       </div>
                     </div>
+                  ) : isSignificantEvent ? (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            OP No
+                          </label>
+                          <select
+                            value={selectedRecord.opNo || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                opNo: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          >
+                            <option value="">Select OP</option>
+                            {["20", "30", "40", "50", "60", "70"].map((op) => (
+                              <option key={op} value={op}>
+                                {op}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            From Time
+                          </label>
+                          <input
+                            type="time"
+                            value={selectedRecord.fromTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                fromTime: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            To Time
+                          </label>
+                          <input
+                            type="time"
+                            value={selectedRecord.toTime || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                toTime: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Event
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.event || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                event: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Prodn Incharge
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.prodnIncharge || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                prodnIncharge: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            QC Incharge
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.qcIncharge || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                qcIncharge: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                            Prodn HOF Sign
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedRecord.prodnHofSign || ""}
+                            onChange={(e) =>
+                              setSelectedRecord((prev) => ({
+                                ...prev,
+                                prodnHofSign: e.target.value,
+                              }))
+                            }
+                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+                    </>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                       {!isErrorProofing && (
@@ -1294,6 +1487,143 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   className="w-full text-center border border-gray-300 rounded py-1 px-1.5 font-semibold"
                                 />
                               </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isSignificantEvent && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th rowSpan={2} className="border border-gray-800 p-2 w-44">
+                              Control Spec
+                            </th>
+                            <th rowSpan={2} className="border border-gray-800 p-2 w-40">
+                              Inspection Gauge
+                            </th>
+                            <th colSpan={3} className="border border-gray-800 p-1 bg-gray-200">
+                              Before Occurrence
+                            </th>
+                            <th colSpan={3} className="border border-gray-800 p-1 bg-gray-200">
+                              After Correction
+                            </th>
+                          </tr>
+                          <tr className="bg-gray-50">
+                            <th className="border border-gray-800 p-1">Part 1</th>
+                            <th className="border border-gray-800 p-1">Part 2</th>
+                            <th className="border border-gray-800 p-1">Part 3</th>
+                            <th className="border border-gray-800 p-1">Part 1</th>
+                            <th className="border border-gray-800 p-1">Part 2</th>
+                            <th className="border border-gray-800 p-1">Part 3</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {/* Casting Traceability Row */}
+                          <tr className="bg-gray-50">
+                            <td colSpan={2} className="border border-gray-800 p-2 text-left font-bold">
+                              1) Part Traceability - Casting
+                            </td>
+                            {[
+                              "castingBeforePart1",
+                              "castingBeforePart2",
+                              "castingBeforePart3",
+                              "castingAfterPart1",
+                              "castingAfterPart2",
+                              "castingAfterPart3",
+                            ].map((field) => (
+                              <td key={field} className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={selectedRecord[field] || ""}
+                                  onChange={(e) =>
+                                    setSelectedRecord((prev) => ({
+                                      ...prev,
+                                      [field]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                            ))}
+                          </tr>
+
+                          {/* Machining Traceability Row */}
+                          <tr className="bg-gray-50">
+                            <td colSpan={2} className="border border-gray-800 p-2 text-left font-bold">
+                              2) Part Traceability - Machining
+                            </td>
+                            {[
+                              "machiningBeforePart1",
+                              "machiningBeforePart2",
+                              "machiningBeforePart3",
+                              "machiningAfterPart1",
+                              "machiningAfterPart2",
+                              "machiningAfterPart3",
+                            ].map((field) => (
+                              <td key={field} className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={selectedRecord[field] || ""}
+                                  onChange={(e) =>
+                                    setSelectedRecord((prev) => ({
+                                      ...prev,
+                                      [field]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                            ))}
+                          </tr>
+
+                          {/* Custom Inspection Rows */}
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.controlSpec}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "controlSpec", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1.5"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.inspectionGauge}
+                                  onChange={(e) =>
+                                    handleItemChange(
+                                      item.id,
+                                      "inspectionGauge",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1.5"
+                                />
+                              </td>
+                              {[
+                                "beforePart1",
+                                "beforePart2",
+                                "beforePart3",
+                                "afterPart1",
+                                "afterPart2",
+                                "afterPart3",
+                              ].map((field) => (
+                                <td key={field} className="border border-gray-800 p-1">
+                                  <input
+                                    type="text"
+                                    value={item[field] || ""}
+                                    onChange={(e) =>
+                                      handleItemChange(item.id, field, e.target.value)
+                                    }
+                                    className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                  />
+                                </td>
+                              ))}
                             </tr>
                           ))}
                         </tbody>

@@ -7,7 +7,9 @@ const {
     getMachineShopUsers,
     getPendingSignificantEvents,
     signSignificantEvent,
-    generateSignificantEventPDF
+    generateSignificantEventPDF,
+    getSignificantEventRecordsByDateAndLine,
+    updateSignificantEventRecord
 } = require('../controllers/recordOfSignificantEventController.js');
 
 // POST: Save Record of Significant Event
@@ -27,5 +29,9 @@ router.post('/significant-event-sign', signSignificantEvent);
 
 // GET: Generate PDF (neat landscape layout with clean table borders and proper offsets)
 router.get('/significant-event-report', generateSignificantEventPDF);
+
+// Admin routes (list & edit)
+router.get('/significant-event-record/admin/records', getSignificantEventRecordsByDateAndLine);
+router.put('/significant-event-record/admin/update', updateSignificantEventRecord);
 
 module.exports = router;

@@ -896,7 +896,101 @@ const getRobotControlsQfHistory = async (req, res) => {
         res.status(500).json({ error: "Failed to fetch QF history" });
     }
 };
+// ============================================================
+// 9. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminRobotControlsRecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    if (!shopId || !date || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('checkDate', sql.Date, String(date).split('T')[0]);
+    request.input('lineCode', sql.NVarChar(50), lineCode);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, lineCode, machineNo, partName,
+        FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+        sNo, [checkingParameter], [specification], [checkMethod],
+        status, lineInchargeSignature, hofSignature
+      FROM RobotControlsVerificationCheckSheet
+      WHERE machineShop = @machineShop
+        AND checkDate = @checkDate
+        AND lineCode = @lineCode
+      ORDER BY machineNo ASC, sNo ASC
+    `);
+
+    const grouped = new Map();
+    (result.recordset || []).forEach((r) => {
+      const key = `${r.machineNo}_${r.checkDate}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          checklistDate: r.checkDate,
+          lineCode: r.lineCode,
+          machineNo: r.machineNo,
+          partName: r.partName || '-',
+          lineInchargeSignature: r.lineInchargeSignature || '',
+          hofSignature: r.hofSignature || '',
+          items: [],
+        });
+      }
+      grouped.get(key).items.push({
+        id: r.id,
+        sNo: r.sNo,
+        checkingParameter: r.checkingParameter,
+        specification: r.specification || '',
+        checkMethod: r.checkMethod || '',
+        status: r.status || '',
+      });
+    });
+
+    return res.status(200).json(Array.from(grouped.values()));
+  } catch (err) {
+    console.error('Error fetching admin robot controls records:', err);
+    return res.status(500).json({ error: 'Failed to fetch robot controls records' });
+  }
+};
+
+// ============================================================
+// 10. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminRobotControlsRecord = async (req, res) => {
+  const { lineInchargeSignature, hofSignature, items } = req.body;
+  let transaction;
+
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('status', sql.NVarChar(10), item.status || '')
+        .input('lineInchargeSignature', sql.NVarChar(255), lineInchargeSignature || '')
+        .input('hofSignature', sql.NVarChar(255), hofSignature || '')
+        .query(`
+          UPDATE RobotControlsVerificationCheckSheet
+          SET
+            status = @status,
+            lineInchargeSignature = @lineInchargeSignature,
+            hofSignature = @hofSignature
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Robot Controls updated successfully' });
+  } catch (err) {
+    if (transaction) try { await transaction.rollback(); } catch (_) {}
+    console.error('Error updating admin robot controls record:', err);
+    return res.status(500).json({ error: 'Failed to update robot controls record' });
+  }
+};
 module.exports = {
     getHOFUsers,
     saveRobotControls,
@@ -905,5 +999,7 @@ module.exports = {
     getRobotControls,
     generateReport,
     generateDayReport,
-    getRobotControlsQfHistory
+    getRobotControlsQfHistory,
+    getAdminRobotControlsRecords,
+    updateAdminRobotControlsRecord
 };

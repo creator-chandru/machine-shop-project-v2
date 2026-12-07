@@ -909,7 +909,123 @@ const getShopPartSets = async (req, res) => {
     return res.status(500).json({ error: `Failed to fetch parts from ${tableName}` });
   }
 };
+// ============================================================
+// ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminJobSetupRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: "shopId and date are required" });
+    }
 
+    const request = new sql.Request();
+    request.input("machineShop", sql.VarChar(50), String(shopId));
+    request.input("reportDate", sql.Date, String(date).split("T")[0]);
+
+    const result = await request.query(`
+      SELECT
+        Id, MachineShop, PartName, PartNo, OperationNo, OperationDescription,
+        CONVERT(varchar(10), ReportDate, 23) AS ReportDate,
+        Shift, SetterName, SettingTime, TotalTime,
+        Sign_Inspector, Sign_ShiftIncharge, Sign_HofInspection, Sign_HofProduction,
+        Status
+      FROM dbo.JobSetupVerification
+      WHERE IsMasterTemplate = 0
+        AND MachineShop = @machineShop
+        AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
+      ORDER BY Id DESC
+    `);
+
+    const records = (result.recordset || []).map((r) => ({
+      key: r.Id,
+      id: r.Id,
+      checklistDate: r.ReportDate,
+      lineCode: r.OperationNo || "-",
+      machineNo: r.PartNo || "-",
+      partName: r.PartName || "-",
+      operationNo: r.OperationNo || "",
+      operationDescription: r.OperationDescription || "",
+      shift: r.Shift || "",
+      setterName: r.SetterName || "",
+      settingTime: r.SettingTime || "",
+      totalTime: r.TotalTime || "",
+      signInspector: r.Sign_Inspector || "",
+      signShiftIncharge: r.Sign_ShiftIncharge || "",
+      signHofInspection: r.Sign_HofInspection || "",
+      signHofProduction: r.Sign_HofProduction || "",
+      status: r.Status || "",
+      items: [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error("Error fetching admin job setup records:", err);
+    return res.status(500).json({ error: "Failed to fetch job setup records" });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminJobSetupRecord = async (req, res) => {
+  try {
+    const {
+      id,
+      operationDescription,
+      shift,
+      setterName,
+      settingTime,
+      totalTime,
+      signInspector,
+      signShiftIncharge,
+      signHofInspection,
+      signHofProduction,
+      status,
+    } = req.body;
+
+    if (!id) return res.status(400).json({ error: "Record id is required" });
+
+    const request = new sql.Request();
+    request.input("id", sql.Int, parseInt(id, 10));
+    request.input("OperationDescription", sql.NVarChar(1000), operationDescription || "");
+    request.input("Shift", sql.NVarChar(50), shift || "");
+    request.input("SetterName", sql.NVarChar(255), setterName || "");
+    request.input("SettingTime", sql.NVarChar(50), settingTime || "");
+    request.input("TotalTime", sql.NVarChar(50), totalTime || "");
+    request.input("Sign_Inspector", sql.NVarChar(100), signInspector || "");
+    request.input("Sign_ShiftIncharge", sql.NVarChar(100), signShiftIncharge || "");
+    request.input("Sign_HofInspection", sql.NVarChar(100), signHofInspection || "");
+    request.input("Sign_HofProduction", sql.NVarChar(100), signHofProduction || "");
+    request.input("Status", sql.NVarChar(50), status || "Submitted");
+
+    const result = await request.query(`
+      UPDATE dbo.JobSetupVerification
+      SET
+        OperationDescription = @OperationDescription,
+        Shift = @Shift,
+        SetterName = @SetterName,
+        SettingTime = @SettingTime,
+        TotalTime = @TotalTime,
+        Sign_Inspector = @Sign_Inspector,
+        Sign_ShiftIncharge = @Sign_ShiftIncharge,
+        Sign_HofInspection = @Sign_HofInspection,
+        Sign_HofProduction = @Sign_HofProduction,
+        Status = @Status,
+        UpdatedAt = GETDATE()
+      WHERE Id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: "Record not found" });
+    }
+
+    return res.status(200).json({ message: "Job Setup Verification updated successfully" });
+  } catch (err) {
+    console.error("Error updating job setup record:", err);
+    return res.status(500).json({ error: "Failed to update job setup record" });
+  }
+};
 module.exports = {
   getControlSpecifications,
   listMasterSpecifications,
@@ -926,4 +1042,6 @@ module.exports = {
   signHofProductionApproval,
   generatePdfReport,
   getShopPartSets,
+  getAdminJobSetupRecords,
+  updateAdminJobSetupRecord
 };

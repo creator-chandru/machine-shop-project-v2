@@ -845,7 +845,100 @@ const getRobotManualQfHistory = async (req, res) => {
         res.status(500).json({ error: "Failed to fetch QF history" });
     }
 };
+// ============================================================
+// 9. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminRobotManualRecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    if (!shopId || !date || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('checkDate', sql.Date, String(date).split('T')[0]);
+    request.input('lineCode', sql.NVarChar(50), lineCode);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, lineCode, partName,
+        FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+        shift, sectionType, sNo, [checkPoint], status, verifiedBy, approvedBy
+      FROM RobotManualTransitionCheckSheet
+      WHERE machineShop = @machineShop
+        AND checkDate = @checkDate
+        AND lineCode = @lineCode
+      ORDER BY shift ASC, sectionType DESC, sNo ASC
+    `);
+
+    const grouped = new Map();
+    (result.recordset || []).forEach((r) => {
+      const key = `${r.lineCode}_${r.checkDate}_${r.shift}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          checklistDate: r.checkDate,
+          lineCode: r.lineCode,
+          machineNo: r.lineCode,
+          shift: r.shift,
+          partName: r.partName || '-',
+          verifiedBy: r.verifiedBy || '',
+          approvedBy: r.approvedBy || '',
+          items: [],
+        });
+      }
+      grouped.get(key).items.push({
+        id: r.id,
+        sectionType: r.sectionType,
+        sNo: r.sNo,
+        checkPoint: r.checkPoint,
+        status: r.status || '',
+      });
+    });
+
+    return res.status(200).json(Array.from(grouped.values()));
+  } catch (err) {
+    console.error('Error fetching admin robot manual records:', err);
+    return res.status(500).json({ error: 'Failed to fetch robot manual records' });
+  }
+};
+
+// ============================================================
+// 10. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminRobotManualRecord = async (req, res) => {
+  const { verifiedBy, approvedBy, items } = req.body;
+  let transaction;
+
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('status', sql.NVarChar(10), item.status || '')
+        .input('verifiedBy', sql.NVarChar(255), verifiedBy || '')
+        .input('approvedBy', sql.NVarChar(255), approvedBy || '')
+        .query(`
+          UPDATE RobotManualTransitionCheckSheet
+          SET
+            status = @status,
+            verifiedBy = @verifiedBy,
+            approvedBy = @approvedBy
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Robot Manual Transition updated successfully' });
+  } catch (err) {
+    if (transaction) try { await transaction.rollback(); } catch (_) {}
+    console.error('Error updating admin robot manual record:', err);
+    return res.status(500).json({ error: 'Failed to update robot manual record' });
+  }
+};
 module.exports = {
     getApproverUsers,
     saveRobotManualTransition,
@@ -854,5 +947,7 @@ module.exports = {
     getRobotManualTransition,
     generateReport,
     generateDayReport,
-    getRobotManualQfHistory
+    getRobotManualQfHistory,
+    getAdminRobotManualRecords,
+    updateAdminRobotManualRecord
 };

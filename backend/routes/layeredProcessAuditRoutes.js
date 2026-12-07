@@ -8,7 +8,9 @@ const {
     signHOFApproval,
     getLPABottomLevel,
     generateLPAReport,
-    generateLPADayReport
+    generateLPADayReport,
+    getAdminLPARecords,
+    updateAdminLPARecord
 } = require('../controllers/layeredProcessAuditController.js');
 
 // 1. Get HOF Users for Dropdown
@@ -34,5 +36,6 @@ router.get('/lpa-bottom/report', (req, res) =>
         ? generateLPAReport(req, res)
         : generateLPADayReport(req, res)
 );
-
+router.get('/lpa-bottom/admin/records', getAdminLPARecords);
+router.put('/lpa-bottom/admin/update', updateAdminLPARecord);
 module.exports = router;

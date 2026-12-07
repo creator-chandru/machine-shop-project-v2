@@ -16,6 +16,8 @@ const {
   signHofInspectionApproval,
   signHofProductionApproval,
   generatePdfReport,
+  getAdminJobSetupRecords, // <-- added
+  updateAdminJobSetupRecord, // <-- added
 } = require("../controllers/jobSetupVerificationController");
 
 // Add route to get part sets for the shop
@@ -52,5 +54,6 @@ router.post("/job-setup-verification", saveJobSetupVerification);
 
 // 7. Single record by ID (keep last)
 router.get("/job-setup-verification/:id", getJobSetupVerificationById);
-
+router.get("/job-setup-verification/admin/records", getAdminJobSetupRecords);
+router.put("/job-setup-verification/admin/update", updateAdminJobSetupRecord);
 module.exports = router;

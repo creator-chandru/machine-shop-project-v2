@@ -9,7 +9,9 @@ const {
     getRobotManualTransition,
     generateReport,
     generateDayReport,
-    getRobotManualQfHistory
+    getRobotManualQfHistory,
+    getAdminRobotManualRecords,
+    updateAdminRobotManualRecord
 } = require('../controllers/robotManualTransitionController.js');
 
 // 1. Get Approver Users for Dropdown
@@ -38,5 +40,6 @@ router.get('/robot-manual/report', (req, res) =>
 
 // 7. Dynamic QF History endpoint (matching Pre-operation & Robot Controls pattern)
 router.get('/robot-manual/qf-history', getRobotManualQfHistory);
-
+router.get('/robot-manual/admin/records', getAdminRobotManualRecords);
+router.put('/robot-manual/admin/update', updateAdminRobotManualRecord);
 module.exports = router;

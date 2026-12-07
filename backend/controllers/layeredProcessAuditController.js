@@ -783,7 +783,99 @@ const generateLPADayReport = async (req, res) => {
         else res.end();
     }
 };
+// ============================================================
+// 8. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminLPARecords = async (req, res) => {
+  try {
+    const { shopId, date, lineCode } = req.query;
+    if (!shopId || !date || !lineCode) {
+      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
+    }
 
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('checkDate', sql.Date, String(date).split('T')[0]);
+    request.input('lineCode', sql.NVarChar(50), lineCode);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, lineCode, partName, partNo,
+        FORMAT(checkDate, 'yyyy-MM-dd') AS checkDate,
+        sNo, [checkPoint], status, remarks,
+        supervisorSignature, hofSignature
+      FROM LayeredProcessAuditBottomLevel
+      WHERE machineShop = @machineShop
+        AND checkDate = @checkDate
+        AND lineCode = @lineCode
+      ORDER BY sNo ASC
+    `);
+
+    const rows = result.recordset || [];
+    if (rows.length === 0) return res.status(200).json([]);
+
+    const first = rows[0];
+    return res.status(200).json([
+      {
+        key: `${first.lineCode}_${first.checkDate}`,
+        checklistDate: first.checkDate,
+        lineCode: first.lineCode,
+        machineNo: first.lineCode,
+        partName: first.partName || '-',
+        supervisorSignature: first.supervisorSignature || '',
+        hofSignature: first.hofSignature || '',
+        items: rows.map((r) => ({
+          id: r.id,
+          sNo: r.sNo,
+          checkPoint: r.checkPoint,
+          status: r.status || '',
+          remarks: r.remarks || '',
+        })),
+      },
+    ]);
+  } catch (err) {
+    console.error('Error fetching admin LPA records:', err);
+    return res.status(500).json({ error: 'Failed to fetch LPA records' });
+  }
+};
+
+// ============================================================
+// 9. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminLPARecord = async (req, res) => {
+  const { supervisorSignature, hofSignature, items } = req.body;
+  let transaction;
+
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('status', sql.NVarChar(10), item.status || '')
+        .input('remarks', sql.NVarChar(500), item.remarks || '')
+        .input('supervisorSignature', sql.NVarChar(255), supervisorSignature || '')
+        .input('hofSignature', sql.NVarChar(255), hofSignature || '')
+        .query(`
+          UPDATE LayeredProcessAuditBottomLevel
+          SET
+            status = @status,
+            remarks = @remarks,
+            supervisorSignature = @supervisorSignature,
+            hofSignature = @hofSignature
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'LPA Bottom Level updated successfully' });
+  } catch (err) {
+    if (transaction) try { await transaction.rollback(); } catch (_) {}
+    console.error('Error updating admin LPA record:', err);
+    return res.status(500).json({ error: 'Failed to update LPA record' });
+  }
+};
 module.exports = {
     getHOFUsers,
     saveLPABottomLevel,
@@ -791,5 +883,7 @@ module.exports = {
     signHOFApproval,
     getLPABottomLevel,
     generateLPAReport,
-    generateLPADayReport
+    generateLPADayReport,
+    getAdminLPARecords,
+    updateAdminLPARecord
 };

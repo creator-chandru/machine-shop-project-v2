@@ -9,7 +9,9 @@ const {
     getRobotControls,
     generateReport,
     generateDayReport,
-    getRobotControlsQfHistory
+    getRobotControlsQfHistory,
+    getAdminRobotControlsRecords,
+    updateAdminRobotControlsRecord
 } = require('../controllers/robotControlsController.js');
 
 // 1. Get HOF Users for Dropdown
@@ -36,5 +38,6 @@ router.get('/robot-controls/report', (req, res) =>
 
 // 7. QF History Endpoint (same as pre-operation)
 router.get('/robot-controls/qf-history', getRobotControlsQfHistory);
-
+router.get('/robot-controls/admin/records', getAdminRobotControlsRecords);
+router.put('/robot-controls/admin/update', updateAdminRobotControlsRecord);
 module.exports = router;

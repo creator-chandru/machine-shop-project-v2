@@ -721,6 +721,115 @@ const generatePdfReport = async (req, res) => {
         }
     }
 };
+// ============================================================
+// ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminCorrectiveActionRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: 'shopId and date are required' });
+    }
+
+    const pool = await sql.connect();
+    const result = await pool.request()
+      .input('machineShop', sql.Int, parseInt(shopId, 10))
+      .input('recordDate', sql.Date, String(date).split('T')[0])
+      .query(`
+        SELECT
+          id, machineShop, lineCode,
+          FORMAT(recordDate, 'yyyy-MM-dd') AS recordDate,
+          partName, problemDescription, problemCategory, quantity,
+          rootCause, correctiveAction, result,
+          operatorSignature, shiftInchargeSignature
+        FROM CorrectiveActionRegister
+        WHERE machineShop = @machineShop
+          AND CAST(recordDate AS DATE) = @recordDate
+        ORDER BY id ASC
+      `);
+
+    const rows = result.recordset || [];
+    if (rows.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    return res.status(200).json([
+      {
+        key: `${shopId}_${rows[0].recordDate}`,
+        checklistDate: rows[0].recordDate,
+        lineCode: rows[0].lineCode || '-',
+        machineNo: `Shop ${shopId}`,
+        partName: `${rows.length} entries`,
+        items: rows.map((r) => ({
+          id: r.id,
+          partName: r.partName || '',
+          problemDescription: r.problemDescription || '',
+          problemCategory: r.problemCategory || '',
+          quantity: r.quantity ?? 1,
+          rootCause: r.rootCause || '',
+          correctiveAction: r.correctiveAction || '',
+          result: r.result || '',
+          operatorSignature: r.operatorSignature || '',
+          shiftInchargeSignature: r.shiftInchargeSignature || '',
+        })),
+      },
+    ]);
+  } catch (err) {
+    console.error('Error fetching admin corrective action records:', err);
+    return res.status(500).json({ error: 'Failed to fetch corrective action records' });
+  }
+};
+
+// ============================================================
+// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminCorrectiveActionRecord = async (req, res) => {
+  const { items } = req.body;
+  let transaction;
+
+  try {
+    const pool = await sql.connect();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('partName', sql.NVarChar(200), item.partName || '')
+        .input('problemDescription', sql.NVarChar(sql.MAX), item.problemDescription || '')
+        .input('problemCategory', sql.NVarChar(10), item.problemCategory || '')
+        .input('quantity', sql.Int, parseInt(item.quantity || 1, 10))
+        .input('rootCause', sql.NVarChar(sql.MAX), item.rootCause || '')
+        .input('correctiveAction', sql.NVarChar(sql.MAX), item.correctiveAction || '')
+        .input('result', sql.NVarChar(50), item.result || '')
+        .input('operatorSignature', sql.NVarChar(100), item.operatorSignature || '')
+        .input('shiftInchargeSignature', sql.NVarChar(100), item.shiftInchargeSignature || '')
+        .query(`
+          UPDATE CorrectiveActionRegister
+          SET
+            partName = @partName,
+            problemDescription = @problemDescription,
+            problemCategory = @problemCategory,
+            quantity = @quantity,
+            rootCause = @rootCause,
+            correctiveAction = @correctiveAction,
+            result = @result,
+            operatorSignature = @operatorSignature,
+            shiftInchargeSignature = @shiftInchargeSignature
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Corrective Action Register updated successfully' });
+  } catch (err) {
+    if (transaction) {
+      try { await transaction.rollback(); } catch (_) {}
+    }
+    console.error('Error updating corrective action record:', err);
+    return res.status(500).json({ error: 'Failed to update corrective action record' });
+  }
+};
 module.exports = {
     getPartNames,
     getProductEngineers,
@@ -728,5 +837,7 @@ module.exports = {
     saveRecord,
     getPendingPeRecords,
     signPeApproval,
-    generatePdfReport
+    generatePdfReport,
+    getAdminCorrectiveActionRecords,
+    updateAdminCorrectiveActionRecord
 };

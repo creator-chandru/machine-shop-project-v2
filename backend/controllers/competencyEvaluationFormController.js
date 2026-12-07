@@ -752,6 +752,151 @@ const generateReport = async (req, res) => {
     else res.end();
   }
 };
+// ============================================================
+// 8. ADMIN: GET RECORDS FOR FORM EDITOR
+// ============================================================
+const getAdminCompetencyRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: 'shopId and date are required' });
+    }
+
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('evalDate', sql.Date, String(date).split('T')[0]);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, name, employeeNo, qualification,
+        FORMAT(evalDate, 'yyyy-MM-dd') AS evalDate,
+        FORMAT(doj, 'yyyy-MM-dd') AS doj,
+        line, levelBadge, qNo, questionText, rating, mark,
+        writtenExamMark, writtenExamPercentage,
+        practicalExamMark, practicalExamPercentage,
+        status, inchargeSign, evaluatedBy, hodSign
+      FROM CompetencyEvaluationForm
+      WHERE machineShop = @machineShop
+        AND CONVERT(date, evalDate) = CONVERT(date, @evalDate)
+      ORDER BY employeeNo ASC, qNo ASC
+    `);
+
+    const grouped = new Map();
+    (result.recordset || []).forEach((r) => {
+      const key = `${r.employeeNo}_${r.evalDate}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          employeeNo: r.employeeNo,
+          name: r.name,
+          qualification: r.qualification || '',
+          checklistDate: r.evalDate,
+          doj: r.doj || '',
+          lineCode: r.line || '-',
+          line: r.line || '',
+          machineNo: r.employeeNo,
+          partName: r.name,
+          levelBadge: r.levelBadge || 'LEVEL - 3',
+          writtenExamMark: r.writtenExamMark ?? '',
+          writtenExamPercentage: r.writtenExamPercentage || '',
+          practicalExamMark: r.practicalExamMark ?? '',
+          practicalExamPercentage: r.practicalExamPercentage || '',
+          status: r.status || '',
+          inchargeSign: r.inchargeSign || '',
+          evaluatedBy: r.evaluatedBy || '',
+          hodSign: r.hodSign || '',
+          items: [],
+        });
+      }
+      grouped.get(key).items.push({
+        id: r.id,
+        qNo: r.qNo,
+        questionText: r.questionText,
+        rating: r.rating || '',
+        mark: r.mark ?? '',
+      });
+    });
+
+    return res.status(200).json(Array.from(grouped.values()));
+  } catch (err) {
+    console.error('Error fetching admin competency records:', err);
+    return res.status(500).json({ error: 'Failed to fetch competency records' });
+  }
+};
+
+// ============================================================
+// 9. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ============================================================
+const updateAdminCompetencyRecord = async (req, res) => {
+  const {
+    name,
+    qualification,
+    line,
+    levelBadge,
+    writtenExamMark,
+    writtenExamPercentage,
+    practicalExamMark,
+    practicalExamPercentage,
+    status,
+    inchargeSign,
+    evaluatedBy,
+    hodSign,
+    items,
+  } = req.body;
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('name', sql.NVarChar(150), name || '')
+        .input('qualification', sql.NVarChar(100), qualification || '')
+        .input('line', sql.NVarChar(100), line || '')
+        .input('levelBadge', sql.NVarChar(50), levelBadge || 'LEVEL - 3')
+        .input('writtenExamMark', sql.Int, writtenExamMark !== '' && writtenExamMark != null ? parseInt(writtenExamMark, 10) : null)
+        .input('writtenExamPercentage', sql.NVarChar(20), writtenExamPercentage || '')
+        .input('practicalExamMark', sql.Int, practicalExamMark !== '' && practicalExamMark != null ? parseInt(practicalExamMark, 10) : null)
+        .input('practicalExamPercentage', sql.NVarChar(20), practicalExamPercentage || '')
+        .input('status', sql.NVarChar(20), status || '')
+        .input('inchargeSign', sql.NVarChar(100), inchargeSign || '')
+        .input('evaluatedBy', sql.NVarChar(100), evaluatedBy || '')
+        .input('hodSign', sql.NVarChar(100), hodSign || '')
+        .input('rating', sql.NVarChar(20), item.rating || '')
+        .input('mark', sql.Int, item.mark !== '' && item.mark != null ? parseInt(item.mark, 10) : null)
+        .query(`
+          UPDATE CompetencyEvaluationForm
+          SET
+            name = @name,
+            qualification = @qualification,
+            line = @line,
+            levelBadge = @levelBadge,
+            writtenExamMark = @writtenExamMark,
+            writtenExamPercentage = @writtenExamPercentage,
+            practicalExamMark = @practicalExamMark,
+            practicalExamPercentage = @practicalExamPercentage,
+            status = @status,
+            inchargeSign = @inchargeSign,
+            evaluatedBy = @evaluatedBy,
+            hodSign = @hodSign,
+            rating = @rating,
+            mark = @mark
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Competency Evaluation Form updated successfully' });
+  } catch (err) {
+    if (transaction) {
+      try { await transaction.rollback(); } catch (_) {}
+    }
+    console.error('Error updating competency record:', err);
+    return res.status(500).json({ error: 'Failed to update competency record' });
+  }
+};
 module.exports = {
   getHodIncharges,
   saveCompetencyEvaluationForm,
@@ -759,5 +904,7 @@ module.exports = {
   getCompetencyEvaluationFormByEmp,
   getPendingHodReports,
   signHodApproval,
-  generateReport
+  generateReport,
+  getAdminCompetencyRecords,
+  updateAdminCompetencyRecord,
 };

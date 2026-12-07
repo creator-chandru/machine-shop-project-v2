@@ -20,6 +20,7 @@ router.post('/sign-pe', correctiveActionController.signPeApproval);
 
 // GENERATE PDF REPORT (By shopId and date range)
 router.get('/report', correctiveActionController.generatePdfReport);
-
+router.get('/admin/records', correctiveActionController.getAdminCorrectiveActionRecords);
+router.put('/admin/update', correctiveActionController.updateAdminCorrectiveActionRecord);
 module.exports = router;
 

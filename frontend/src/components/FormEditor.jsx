@@ -11,6 +11,8 @@ import {
   Clock,
   Activity,
   UserCheck,
+  Award,
+  CheckSquare,
   FileDown,
   Edit3,
   Calendar,
@@ -160,13 +162,36 @@ const FORMS = [
     id: "operator-observation",
     title: "Operator Observation Sheet",
     code: "QF/07/MPD-15",
-    description:
-      "Edit submitted operator observation sheets by date.",
+    description: "Edit submitted operator observation sheets by date.",
     icon: UserCheck,
     reportEndpoint: "/api/operator-observation-sheet/report",
     recordsEndpoint: "/api/operator-observation-sheet/admin/records",
     updateEndpoint: "/api/operator-observation-sheet/admin/update",
     pdfPrefix: "OperatorObservation",
+  },
+  {
+    id: "competency-evaluation",
+    title: "Competency Evaluation Form",
+    code: "QF/06/ADM-04",
+    description:
+      "Download date-range PDF reports or edit submitted competency evaluation forms by date.",
+    icon: Award,
+    reportEndpoint: "/api/competency-evaluation-form/report",
+    recordsEndpoint: "/api/competency-evaluation-form/admin/records",
+    updateEndpoint: "/api/competency-evaluation-form/admin/update",
+    pdfPrefix: "CompetencyEvaluation",
+  },
+  {
+    id: "corrective-action",
+    title: "Corrective Action Register",
+    code: "QF/08/MRO-04",
+    description:
+      "Download date-range PDF reports or edit submitted corrective action register entries by date.",
+    icon: CheckSquare,
+    reportEndpoint: "/api/corrective-action-register/report",
+    recordsEndpoint: "/api/corrective-action-register/admin/records",
+    updateEndpoint: "/api/corrective-action-register/admin/update",
+    pdfPrefix: "CorrectiveActionRegister",
   },
 ];
 
@@ -248,7 +273,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   const handleLoadData = async () => {
     if (!activeEditForm) return;
-    const needsLineCode = activeEditForm.id !== "operator-observation";
+    const needsLineCode = !["operator-observation", "competency-evaluation", "corrective-action"].includes(
+      activeEditForm.id
+    );
     if (!filterDate || (needsLineCode && !filterLineCode)) {
       triggerToast(
         needsLineCode
@@ -434,6 +461,26 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           approvedBy: selectedRecord.approvedBy,
           items: selectedRecord.items,
         };
+      } else if (activeEditForm.id === "competency-evaluation") {
+        payload = {
+          name: selectedRecord.name,
+          qualification: selectedRecord.qualification,
+          line: selectedRecord.line,
+          levelBadge: selectedRecord.levelBadge,
+          writtenExamMark: selectedRecord.writtenExamMark,
+          writtenExamPercentage: selectedRecord.writtenExamPercentage,
+          practicalExamMark: selectedRecord.practicalExamMark,
+          practicalExamPercentage: selectedRecord.practicalExamPercentage,
+          status: selectedRecord.status,
+          inchargeSign: selectedRecord.inchargeSign,
+          evaluatedBy: selectedRecord.evaluatedBy,
+          hodSign: selectedRecord.hodSign,
+          items: selectedRecord.items,
+        };
+      } else if (activeEditForm.id === "corrective-action") {
+        payload = {
+          items: selectedRecord.items,
+        };
       } else {
         payload = {
           shiftInchargeName: selectedRecord.shiftInchargeName,
@@ -495,6 +542,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isIdleTime = activeEditForm?.id === "daily-production-idle-time";
   const isBreakdown = activeEditForm?.id === "breakdown-intimation";
   const isObservation = activeEditForm?.id === "operator-observation";
+  const isCompetency = activeEditForm?.id === "competency-evaluation";
+  const isCorrectiveAction = activeEditForm?.id === "corrective-action";
+  const hideLineCodeFilter = isObservation || isCompetency || isCorrectiveAction;
 
   const getAirGapMatrix = () => {
     if (!selectedRecord?.items) return [];
@@ -663,13 +713,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
                       : isObservation
                       ? `Editing Employee: ${selectedRecord.employeeName} (${selectedRecord.employeeCode}) — ${selectedRecord.checklistDate}`
+                      : isCompetency
+                      ? `Editing Employee: ${selectedRecord.name} (${selectedRecord.employeeNo}) — ${selectedRecord.checklistDate}`
+                      : isCorrectiveAction
+                      ? `Editing Corrective Action Register — ${selectedRecord.checklistDate}`
                       : isDailyProduction
                       ? `Editing Line: ${selectedRecord.lineCode} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : isFourM || isSignificantEvent || isToolChange || isBreakdown
                       ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
-                    : isObservation
-                    ? "Select Date to load submitted observation sheets"
+                    : hideLineCodeFilter
+                    ? "Select Date to load submitted records"
                     : "Select Date & Line Code to load submitted records"}
                 </p>
               </div>
@@ -699,7 +753,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       />
                     </div>
 
-                    {!isObservation && (
+                    {!hideLineCodeFilter && (
                       <div>
                         <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
                           Line Code
@@ -734,7 +788,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {hasSearched && !isLoadingRecords && recordsList.length === 0 && (
                     <div className="text-center py-10 text-gray-500 font-semibold">
                       No submissions found for Date {filterDate}
-                      {!isObservation && ` and Line ${filterLineCode}`}.
+                      {!hideLineCodeFilter && ` and Line ${filterLineCode}`}.
                     </div>
                   )}
 
@@ -748,8 +802,10 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 ? "Machines"
                                 : isIdleTime
                                 ? "Line Code"
-                                : isObservation
-                                ? "Emp Code"
+                                : isObservation || isCompetency
+                                ? "Emp No"
+                                : isCorrectiveAction
+                                ? "Shop"
                                 : "Machine No"}
                             </th>
                             {(isPreOp ||
@@ -779,7 +835,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               </>
                             )}
                             <th className="p-3 border-b">
-                              {isObservation ? "Employee Name" : isBreakdown ? "Plant Name" : "Part Name"}
+                              {isObservation || isCompetency
+                                ? "Employee Name"
+                                : isBreakdown
+                                ? "Plant Name"
+                                : isCorrectiveAction
+                                ? "Entries"
+                                : "Part Name"}
                             </th>
                             {isIdleTime && (
                               <>
@@ -801,6 +863,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <th className="p-3 border-b">Approved By</th>
                               </>
                             )}
+                            {isCompetency && (
+                              <>
+                                <th className="p-3 border-b">Line</th>
+                                <th className="p-3 border-b">Status</th>
+                                <th className="p-3 border-b">HOD Sign</th>
+                              </>
+                            )}
                             {(isErrorProofing || isFourM || isDailyProduction) && (
                               <th className="p-3 border-b">Rows</th>
                             )}
@@ -814,7 +883,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               !isDailyProduction &&
                               !isIdleTime &&
                               !isBreakdown &&
-                              !isObservation && (
+                              !isObservation &&
+                              !isCompetency &&
+                              !isCorrectiveAction && (
                                 <th className="p-3 border-b">
                                   {isPreOp ? "Operator" : "Shift Incharge"}
                                 </th>
@@ -945,6 +1016,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     </td>
                                   </>
                                 )}
+                                {isCompetency && (
+                                  <>
+                                    <td className="p-3">{rec.line || "-"}</td>
+                                    <td className="p-3 font-bold">{rec.status || "-"}</td>
+                                    <td className="p-3 font-semibold text-green-700">
+                                      {rec.hodSign || "Pending"}
+                                    </td>
+                                  </>
+                                )}
                                 {(isErrorProofing || isFourM || isDailyProduction) && (
                                   <td className="p-3 font-semibold text-gray-700">
                                     {rec.items?.length || 0} items
@@ -962,7 +1042,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   !isDailyProduction &&
                                   !isIdleTime &&
                                   !isBreakdown &&
-                                  !isObservation && (
+                                  !isObservation &&
+                                  !isCompetency &&
+                                  !isCorrectiveAction && (
                                     <td className="p-3 text-green-700 font-semibold">
                                       {isPreOp
                                         ? rec.operatorSignature || "Pending"
@@ -1094,18 +1176,25 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
 
                     <div className="flex flex-wrap gap-4 text-xs font-bold text-gray-700">
                       <span>LINE: {selectedRecord.lineCode}</span>
-                      {!isErrorProofing && !isDailyProduction && !isIdleTime && !isObservation && (
-                        <span>M/C: {selectedRecord.machineNo}</span>
-                      )}
+                      {!isErrorProofing &&
+                        !isDailyProduction &&
+                        !isIdleTime &&
+                        !isObservation &&
+                        !isCompetency &&
+                        !isCorrectiveAction && (
+                          <span>M/C: {selectedRecord.machineNo}</span>
+                        )}
                       {(isFourM ||
                         isSignificantEvent ||
                         isToolChange ||
                         isDailyProduction ||
-                        isBreakdown) && (
-                        <span>SHIFT: {selectedRecord.shift}</span>
-                      )}
+                        isBreakdown) && <span>SHIFT: {selectedRecord.shift}</span>}
                       <span>
-                        {isObservation ? `EMP: ${selectedRecord.employeeName}` : `PART: ${selectedRecord.partName}`}
+                        {isObservation
+                          ? `EMP: ${selectedRecord.employeeName}`
+                          : isCompetency
+                          ? `EMP: ${selectedRecord.name}`
+                          : `PART: ${selectedRecord.partName}`}
                       </span>
                     </div>
                   </div>
@@ -2079,7 +2168,126 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                         />
                       </div>
                     </div>
-                  ) : (
+                  ) : isCompetency ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Employee Name
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.name || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, name: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Qualification
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.qualification || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              qualification: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Line
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.line || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, line: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Status
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.status || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, status: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Written Mark
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedRecord.writtenExamMark ?? ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              writtenExamMark: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Practical Mark
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedRecord.practicalExamMark ?? ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              practicalExamMark: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Incharge Sign
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.inchargeSign || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              inchargeSign: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          HOD Sign
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.hodSign || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, hodSign: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
+                  ) : isCorrectiveAction ? null : (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                       {!isErrorProofing && (
                         <div>
@@ -3192,6 +3400,179 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   value={item.score ?? 0}
                                   onChange={(e) =>
                                     handleItemChange(item.id, "score", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isCompetency && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-12">Q.No</th>
+                            <th className="border border-gray-800 p-2 text-left">Question</th>
+                            <th className="border border-gray-800 p-2 w-32">Rating</th>
+                            <th className="border border-gray-800 p-2 w-20">Mark</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">{item.qNo}</td>
+                              <td className="border border-gray-800 p-2 text-left font-medium">
+                                {item.questionText}
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.rating || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "rating", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-semibold"
+                                >
+                                  <option value="">Select</option>
+                                  <option value="OK">OK</option>
+                                  <option value="PARTIAL">PARTIAL</option>
+                                  <option value="NOT OK">NOT OK</option>
+                                  <option value="FAIL">FAIL</option>
+                                </select>
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="number"
+                                  value={item.mark ?? ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "mark", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isCorrectiveAction && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center min-w-[1100px]">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-10">Sl</th>
+                            <th className="border border-gray-800 p-2 w-36">Part Name</th>
+                            <th className="border border-gray-800 p-2">Problem Description</th>
+                            <th className="border border-gray-800 p-2 w-20">Cat (A-E)</th>
+                            <th className="border border-gray-800 p-2 w-16">Qty</th>
+                            <th className="border border-gray-800 p-2">Root Cause</th>
+                            <th className="border border-gray-800 p-2">Corrective Action</th>
+                            <th className="border border-gray-800 p-2 w-24">Result</th>
+                            <th className="border border-gray-800 p-2 w-28">PE Sign</th>
+                            <th className="border border-gray-800 p-2 w-28">Assigned PE</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item, idx) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">{idx + 1}</td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.partName || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "partName", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.problemDescription || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "problemDescription", e.target.value)
+                                  }
+                                  className="w-full text-left border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.problemCategory || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "problemCategory", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-bold"
+                                >
+                                  <option value="A">A</option>
+                                  <option value="B">B</option>
+                                  <option value="C">C</option>
+                                  <option value="D">D</option>
+                                  <option value="E">E</option>
+                                </select>
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="number"
+                                  value={item.quantity ?? 1}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "quantity", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.rootCause || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "rootCause", e.target.value)
+                                  }
+                                  className="w-full text-left border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.correctiveAction || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "correctiveAction", e.target.value)
+                                  }
+                                  className="w-full text-left border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.result || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "result", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.operatorSignature || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "operatorSignature", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.shiftInchargeSignature || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(
+                                      item.id,
+                                      "shiftInchargeSignature",
+                                      e.target.value
+                                    )
                                   }
                                   className="w-full text-center border border-gray-300 rounded py-1 px-1"
                                 />

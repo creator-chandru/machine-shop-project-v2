@@ -4,6 +4,7 @@ import {
   Wrench,
   ShieldAlert,
   Gauge,
+  RefreshCw,
   FileDown,
   Edit3,
   Calendar,
@@ -76,6 +77,18 @@ const FORMS = [
     recordsEndpoint: "/api/air-gap-sensor/admin/records",
     updateEndpoint: "/api/air-gap-sensor/admin/update",
     pdfPrefix: "AirGapSensor",
+  },
+  {
+    id: "four-m",
+    title: "4M Change Monitoring",
+    code: "QF/07/MPD-36",
+    description:
+      "Download date-range PDF reports or edit submitted 4M change monitoring checksheets by date and line code.",
+    icon: RefreshCw,
+    reportEndpoint: "/api/four-m-change-monitoring/report",
+    recordsEndpoint: "/api/four-m-change-monitoring/admin/records",
+    updateEndpoint: "/api/four-m-change-monitoring/admin/update",
+    pdfPrefix: "4M_Change",
   },
 ];
 
@@ -239,12 +252,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
           items: selectedRecord.items,
         };
-      } else {
+      } else if (activeEditForm.id === "air-gap") {
         payload = {
           masterUniqueId: selectedRecord.masterUniqueId,
           errorProofNo: selectedRecord.errorProofNo,
           lineInchargeSignatures: selectedRecord.lineInchargeSignatures,
           productionSignatures: selectedRecord.productionSignatures,
+          items: selectedRecord.items,
+        };
+      } else {
+        payload = {
+          hodSign: selectedRecord.hodSign,
           items: selectedRecord.items,
         };
       }
@@ -288,6 +306,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isLevel1 = activeEditForm?.id === "level1-maintenance";
   const isErrorProofing = activeEditForm?.id === "error-proofing";
   const isAirGap = activeEditForm?.id === "air-gap";
+  const isFourM = activeEditForm?.id === "four-m";
 
   // Helper to organize Air Gap items into rows by parameter with Shift I/II/III cells
   const getAirGapMatrix = () => {
@@ -440,7 +459,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       ============================================================ */}
       {activeEditForm && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
             <div className="flex justify-between items-center px-6 py-4 bg-gray-900 text-white">
               <div>
@@ -451,6 +470,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {selectedRecord
                     ? isErrorProofing
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
+                      : isFourM
+                      ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
                     : "Select Date & Line Code to load submitted records"}
                 </p>
@@ -529,6 +550,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             {(isPreOp || isLevel1) && (
                               <th className="p-3 border-b">OP No</th>
                             )}
+                            {isFourM && (
+                              <th className="p-3 border-b">Shift</th>
+                            )}
                             {isAirGap && (
                               <>
                                 <th className="p-3 border-b">Master Unique ID</th>
@@ -537,13 +561,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               </>
                             )}
                             <th className="p-3 border-b">Part Name</th>
-                            {isErrorProofing && (
+                            {(isErrorProofing || isFourM) && (
                               <th className="p-3 border-b">Rows</th>
                             )}
                             {isPreOp && (
                               <th className="p-3 border-b">Submitted At</th>
                             )}
-                            {!isAirGap && (
+                            {!isAirGap && !isFourM && (
                               <th className="p-3 border-b">
                                 {isPreOp ? "Operator" : "Shift Incharge"}
                               </th>
@@ -553,6 +577,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 {isPreOp ? "Shift Incharge" : "PE Status"}
                               </th>
                             )}
+                            {isFourM && (
+                              <th className="p-3 border-b">HOD Status</th>
+                            )}
                             <th className="p-3 border-b text-center">Action</th>
                           </tr>
                         </thead>
@@ -560,6 +587,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                           {recordsList.map((rec) => {
                             const isPeApproved = /^Approved\s*\(/i.test(
                               rec.peSignature || ""
+                            );
+                            const isHodApproved = /^Approved\s*\(/i.test(
+                              rec.hodSign || ""
                             );
                             return (
                               <tr
@@ -573,6 +603,11 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 {(isPreOp || isLevel1) && (
                                   <td className="p-3">{rec.opNo || "-"}</td>
                                 )}
+                                {isFourM && (
+                                  <td className="p-3 font-bold text-orange-600">
+                                    Shift {rec.shift}
+                                  </td>
+                                )}
                                 {isAirGap && (
                                   <>
                                     <td className="p-3">{rec.masterUniqueId || "-"}</td>
@@ -585,7 +620,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   </>
                                 )}
                                 <td className="p-3">{rec.partName || "-"}</td>
-                                {isErrorProofing && (
+                                {(isErrorProofing || isFourM) && (
                                   <td className="p-3 font-semibold text-gray-700">
                                     {rec.items?.length || 0} items
                                   </td>
@@ -595,7 +630,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     {rec.createdAt}
                                   </td>
                                 )}
-                                {!isAirGap && (
+                                {!isAirGap && !isFourM && (
                                   <td className="p-3 text-green-700 font-semibold">
                                     {isPreOp
                                       ? rec.operatorSignature || "Pending"
@@ -613,6 +648,17 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     {isPreOp
                                       ? rec.shiftInchargeSignature || "Pending"
                                       : rec.peSignature || "Pending"}
+                                  </td>
+                                )}
+                                {isFourM && (
+                                  <td
+                                    className={`p-3 font-semibold ${
+                                      isHodApproved
+                                        ? "text-green-700"
+                                        : "text-orange-600"
+                                    }`}
+                                  >
+                                    {rec.hodSign || "Pending"}
                                   </td>
                                 )}
                                 <td className="p-3 text-center">
@@ -652,6 +698,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       {!isErrorProofing && (
                         <span>M/C: {selectedRecord.machineNo}</span>
                       )}
+                      {isFourM && <span>SHIFT: {selectedRecord.shift}</span>}
                       <span>PART: {selectedRecord.partName}</span>
                     </div>
                   </div>
@@ -686,6 +733,25 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             setSelectedRecord((prev) => ({
                               ...prev,
                               errorProofNo: e.target.value,
+                            }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
+                  ) : isFourM ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          HOD Signature
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.hodSign || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({
+                              ...prev,
+                              hodSign: e.target.value,
                             }))
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
@@ -1045,7 +1111,6 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             </tr>
                           ))}
 
-                          {/* Line Incharge Signatures per Shift */}
                           <tr className="bg-gray-50">
                             <td
                               colSpan={2}
@@ -1080,7 +1145,6 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             })}
                           </tr>
 
-                          {/* Shift Production Incharge (PE) Signatures per Shift */}
                           <tr className="bg-gray-50">
                             <td
                               colSpan={2}
@@ -1114,6 +1178,124 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               );
                             })}
                           </tr>
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isFourM && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-10">Sl</th>
+                            <th className="border border-gray-800 p-2 w-28">Type of 4M</th>
+                            <th className="border border-gray-800 p-2 text-left min-w-[180px]">
+                              Description
+                            </th>
+                            <th className="border border-gray-800 p-2 w-16">First Part</th>
+                            <th className="border border-gray-800 p-2 w-16">Last Part</th>
+                            <th className="border border-gray-800 p-2 w-20">Insp. Freq</th>
+                            <th className="border border-gray-800 p-2 w-16">Retro</th>
+                            <th className="border border-gray-800 p-2 w-20">Quarantine</th>
+                            <th className="border border-gray-800 p-2 w-16">Part ID</th>
+                            <th className="border border-gray-800 p-2 w-20">Int. Comm</th>
+                            <th className="border border-gray-800 p-2 w-28">Incharge Sign</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item, idx) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">
+                                {item.slNo || idx + 1}
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.typeOf4M}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "typeOf4M", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-semibold"
+                                >
+                                  <option value="">Select</option>
+                                  <option value="Man">Man</option>
+                                  <option value="Machine">Machine</option>
+                                  <option value="Method">Method</option>
+                                  <option value="Material">Material</option>
+                                </select>
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.description}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "description", e.target.value)
+                                  }
+                                  className="w-full text-left border border-gray-300 rounded py-1 px-2"
+                                />
+                              </td>
+                              {["firstPart", "lastPart"].map((field) => (
+                                <td key={field} className="border border-gray-800 p-1">
+                                  <select
+                                    value={item[field]}
+                                    onChange={(e) =>
+                                      handleItemChange(item.id, field, e.target.value)
+                                    }
+                                    className="w-full text-center border border-gray-300 rounded py-1 font-bold"
+                                  >
+                                    <option value=""></option>
+                                    <option value="✓">✓</option>
+                                    <option value="X">X</option>
+                                  </select>
+                                </td>
+                              ))}
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.inspectionFrequency}
+                                  onChange={(e) =>
+                                    handleItemChange(
+                                      item.id,
+                                      "inspectionFrequency",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-bold"
+                                >
+                                  <option value=""></option>
+                                  <option value="N">N</option>
+                                  <option value="I">I</option>
+                                </select>
+                              </td>
+                              {[
+                                "retroChecking",
+                                "quarantine",
+                                "partIdentification",
+                                "internalCommunication",
+                              ].map((field) => (
+                                <td key={field} className="border border-gray-800 p-1">
+                                  <select
+                                    value={item[field]}
+                                    onChange={(e) =>
+                                      handleItemChange(item.id, field, e.target.value)
+                                    }
+                                    className="w-full text-center border border-gray-300 rounded py-1 font-bold"
+                                  >
+                                    <option value=""></option>
+                                    <option value="✓">✓</option>
+                                    <option value="X">X</option>
+                                  </select>
+                                </td>
+                              ))}
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="text"
+                                  value={item.inchargeSign}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "inchargeSign", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-1.5 font-semibold"
+                                />
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     )}

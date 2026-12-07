@@ -412,8 +412,8 @@ const generate4MReport = async (req, res) => {
         const pageBottom = doc.page.height - 20;
         const topMargin = 20;
 
-        // Table column definitions
-        const headers = [
+        // Table column definitions (last column takes exact remaining width to prevent double border)
+        const baseHeaders = [
             { label: "Date /\nShift", w: 65 },
             { label: "M/c. No", w: 45 },
             { label: "Type of\n4M", w: 45 },
@@ -424,11 +424,19 @@ const generate4MReport = async (req, res) => {
             { label: "Retro\nchecking", w: 50 },
             { label: "Quarantine", w: 55 },
             { label: "Part\nIdentification", w: 65 },
-            { label: "Internal\nCommunication", w: 90 },
-            { label: "Incharge\nSign", w: 75 }
+            { label: "Internal\nCommunication", w: 90 }
+        ];
+        const usedWidth = baseHeaders.reduce((sum, h) => sum + h.w, 0);
+        const headers = [
+            ...baseHeaders,
+            { label: "Incharge\nSign", w: totalWidth - usedWidth }
         ];
 
         const checkCols = [4, 5, 7, 8, 9, 10];
+        const metaBoxWidth = 320;
+        const logoBoxWidth = 130;
+        const titleBoxWidth = totalWidth - logoBoxWidth - metaBoxWidth;
+        const tableHeadersH = 42;
 
         // Clean vector checkmark
         const drawCheckMark = (colCenter, rowCenter) => {
@@ -454,19 +462,37 @@ const generate4MReport = async (req, res) => {
             doc.restore();
         };
 
+        // Shared header height measurement so full Part Name never gets truncated
+        const measureHeader = (first) => {
+            const valW = metaBoxWidth - 78;
+            doc.font("Helvetica-Bold").fontSize(8.5);
+            const lineH = Math.max(22, doc.heightOfString(`:   ${first.lineCode || ''}`, { width: valW }) + 10);
+
+            doc.font("Helvetica").fontSize(8);
+            const partH = Math.max(28, doc.heightOfString(`:   ${first.partName || ''}`, { width: valW }) + 10);
+
+            const headerTotalH = lineH + partH;
+            return { lineH, partH, headerTotalH, valW };
+        };
+
         // Precompute total height of an entry block
         const computeEntryHeight = (groupRecords) => {
-            const headerTotalH = 50;
-            const tableHeadersH = 30;
+            const { headerTotalH } = measureHeader(groupRecords[0]);
             const footerH = 32;
             const qfH = 20;
             let rowsH = 0;
 
-            doc.font("Helvetica").fontSize(7);
             groupRecords.forEach(r => {
-                let rowH = 22;
-                const descH = doc.heightOfString(r.description || "-", { width: headers[3].w - 6 });
-                if (descH + 8 > rowH) rowH = descH + 8;
+                let rowH = 24;
+                doc.font("Helvetica").fontSize(6.8);
+                const descH = doc.heightOfString(r.description || "-", { width: headers[3].w - 6 }) + 8;
+                if (descH > rowH) rowH = descH;
+
+                if (r.inchargeSign && r.inchargeSign !== '-') {
+                    doc.font("Helvetica-Bold").fontSize(6.5);
+                    const sigNameH = doc.heightOfString(String(r.inchargeSign).toUpperCase(), { width: headers[11].w - 6 });
+                    if (sigNameH + 16 > rowH) rowH = sigNameH + 16;
+                }
                 rowsH += rowH;
             });
 
@@ -480,11 +506,8 @@ const generate4MReport = async (req, res) => {
             const recordDate = dateParts[0] || cleanFromDate;
             const effectiveQf = getEffectiveQfValue(recordDate);
 
-            // 1. Header Box (50pt)
-            const headerTotalH = 50;
-            const metaBoxWidth = 320;
-            const logoBoxWidth = 130;
-            const titleBoxWidth = totalWidth - logoBoxWidth - metaBoxWidth;
+            // 1. Dynamic Header Box
+            const { lineH, headerTotalH, valW } = measureHeader(first);
 
             doc.lineWidth(0.6).strokeColor('black');
 
@@ -492,38 +515,43 @@ const generate4MReport = async (req, res) => {
             doc.rect(startX, entryY, logoBoxWidth, headerTotalH).stroke();
             const logoPath = path.join(__dirname, 'logo.jpg');
             if (fs.existsSync(logoPath)) {
-                doc.image(logoPath, startX + 10, entryY + 8, { width: 110, height: 34, fit: [110, 34], align: 'center', valign: 'center' });
+                doc.image(logoPath, startX + 10, entryY + (headerTotalH - 34) / 2, { width: 110, height: 34, fit: [110, 34], align: 'center', valign: 'center' });
             } else {
-                doc.font("Helvetica-Bold").fontSize(11).fillColor('black').text("SAKTHI AUTO", startX, entryY + 18, { width: logoBoxWidth, align: "center" });
+                doc.font("Helvetica-Bold").fontSize(11).fillColor('black').text("SAKTHI AUTO", startX, entryY + (headerTotalH - 12) / 2, { width: logoBoxWidth, align: "center" });
             }
 
             // Title
             doc.rect(startX + logoBoxWidth, entryY, titleBoxWidth, headerTotalH).stroke();
-            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("4M CHANGE MONITORING CHECK SHEET", startX + logoBoxWidth, entryY + 18, { width: titleBoxWidth, align: "center" });
+            doc.font("Helvetica-Bold").fontSize(13).fillColor('black').text("4M CHANGE MONITORING CHECK SHEET", startX + logoBoxWidth, entryY + (headerTotalH - 14) / 2, { width: titleBoxWidth, align: "center" });
 
-            // Line & Part Info
+            // Line & Part Info (full wrapping, no ellipsis)
             const metaX = startX + logoBoxWidth + titleBoxWidth;
+            const partRowY = entryY + lineH;
             doc.rect(metaX, entryY, metaBoxWidth, headerTotalH).stroke();
-            doc.moveTo(metaX, entryY + 25).lineTo(metaX + metaBoxWidth, entryY + 25).stroke();
+            doc.moveTo(metaX, partRowY).lineTo(metaX + metaBoxWidth, partRowY).stroke();
 
             doc.font("Helvetica-Bold").fontSize(8.5).fillColor('black');
-            doc.text("LINE NAME", metaX + 8, entryY + 8);
-            doc.text(`:   ${first.lineCode || ''}`, metaX + 70, entryY + 8);
-            doc.text("PART NAME", metaX + 8, entryY + 33);
-            doc.font("Helvetica").fontSize(8).text(`:   ${first.partName || ''}`, metaX + 70, entryY + 31, { width: metaBoxWidth - 75, height: 16, ellipsis: true });
+            doc.text("LINE NAME", metaX + 8, entryY + 6);
+            doc.text(`:   ${first.lineCode || ''}`, metaX + 70, entryY + 6, { width: valW });
+
+            doc.text("PART NAME", metaX + 8, partRowY + 6);
+            doc.font("Helvetica").fontSize(8).text(`:   ${first.partName || ''}`, metaX + 70, partRowY + 5, { width: valW });
 
             let currY = entryY + headerTotalH + 4;
 
-            // 2. Table Headers (30pt)
-            doc.rect(startX, currY, totalWidth, 30).fillAndStroke('#e5e7eb', 'black');
+            // 2. Table Headers (42pt, vertically centered)
             let curX = startX;
-            doc.font("Helvetica-Bold").fontSize(6.5).fillColor('black');
+            doc.font("Helvetica-Bold").fontSize(6.5);
             headers.forEach(h => {
-                doc.rect(curX, currY, h.w, 30).stroke();
-                doc.text(h.label, curX, currY + 3, { width: h.w, align: "center" });
+                doc.rect(curX, currY, h.w, tableHeadersH).fillAndStroke('#e5e7eb', 'black');
+                const labelH = doc.heightOfString(h.label, { width: h.w - 4, align: "center" });
+                doc.fillColor('black').text(h.label, curX + 2, currY + (tableHeadersH - labelH) / 2, {
+                    width: h.w - 4,
+                    align: "center"
+                });
                 curX += h.w;
             });
-            currY += 30;
+            currY += tableHeadersH;
 
             // 3. Table Rows
             groupRecords.forEach(r => {
@@ -542,10 +570,16 @@ const generate4MReport = async (req, res) => {
                     r.inchargeSign || "-"
                 ];
 
-                let rowH = 22;
-                doc.font("Helvetica").fontSize(7);
-                const descH = doc.heightOfString(rowData[3], { width: headers[3].w - 6 });
-                if (descH + 8 > rowH) rowH = descH + 8;
+                let rowH = 24;
+                doc.font("Helvetica").fontSize(6.8);
+                const descH = doc.heightOfString(rowData[3], { width: headers[3].w - 6 }) + 8;
+                if (descH > rowH) rowH = descH;
+
+                if (rowData[11] && rowData[11] !== '-') {
+                    doc.font("Helvetica-Bold").fontSize(6.5);
+                    const sigNameH = doc.heightOfString(String(rowData[11]).toUpperCase(), { width: headers[11].w - 6 });
+                    if (sigNameH + 16 > rowH) rowH = sigNameH + 16;
+                }
 
                 let cX = startX;
                 rowData.forEach((val, i) => {
@@ -564,18 +598,36 @@ const generate4MReport = async (req, res) => {
                             doc.text(val || "-", cX, rowCenter - 4, { width: headers[i].w, align: "center" });
                         }
                     } else if (i === 11) {
-                        const midRow = currY + (rowH / 2);
                         if (val && val !== '-') {
-                            doc.font("Helvetica-Bold").fontSize(6).fillColor('#16a34a')
-                               .text("Approved ✓", cX, midRow - 6, { width: headers[i].w, align: "center" });
-                            doc.font("Helvetica-Bold").fontSize(6).fillColor('black')
-                               .text(String(val).toUpperCase().substring(0, 12), cX, midRow + 2, { width: headers[i].w, align: "center" });
+                            const fullName = String(val).toUpperCase();
+                            doc.font("Helvetica-Bold").fontSize(6.5);
+                            const nameH = doc.heightOfString(fullName, { width: headers[i].w - 6, align: "center" });
+                            const totalSigH = 10 + nameH;
+                            const startSigY = currY + (rowH - totalSigH) / 2;
+
+                            // Draw "APPROVED" + clean vector checkmark (no broken Unicode glyph)
+                            doc.fillColor('#16a34a');
+                            const appText = "APPROVED";
+                            const appW = doc.widthOfString(appText);
+                            const appX = cX + (headers[i].w - (appW + 9)) / 2;
+                            doc.text(appText, appX, startSigY);
+
+                            doc.save();
+                            doc.lineWidth(1.2).strokeColor('#16a34a').lineCap('round').lineJoin('round');
+                            doc.moveTo(appX + appW + 2, startSigY + 3.5)
+                               .lineTo(appX + appW + 4, startSigY + 5.5)
+                               .lineTo(appX + appW + 7.5, startSigY + 1.5)
+                               .stroke();
+                            doc.restore();
+
+                            doc.font("Helvetica-Bold").fontSize(6.5).fillColor('black')
+                               .text(fullName, cX + 3, startSigY + 10, { width: headers[i].w - 6, align: "center" });
                         } else {
                             doc.font("Helvetica").fontSize(7).fillColor('black')
-                               .text("-", cX, midRow - 4, { width: headers[i].w, align: "center" });
+                               .text("-", cX, currY + (rowH / 2) - 4, { width: headers[i].w, align: "center" });
                         }
                     } else {
-                        doc.font("Helvetica").fontSize(6.5).fillColor('black');
+                        doc.font("Helvetica").fontSize(6.8).fillColor('black');
                         const textH = doc.heightOfString(val, { width: headers[i].w - 6 });
                         doc.text(val, cX + 3, currY + (rowH / 2) - (textH / 2), { 
                             width: headers[i].w - 6, 
@@ -657,6 +709,142 @@ const generate4MReport = async (req, res) => {
     }
 };
 
+// ============================================================
+// ADMIN: GET ALL SUBMISSIONS FOR A SPECIFIC SHOP, DATE & LINE
+// ============================================================
+const getFourMRecordsByDateAndLine = async (req, res) => {
+    const { shopId, date, lineCode } = req.query;
+
+    if (!shopId || !date || !lineCode) {
+        return res.status(400).json({ error: "shopId, date, and lineCode are required" });
+    }
+
+    try {
+        const cleanDate = String(date).split("T")[0];
+        const request = new sql.Request();
+        request.input("machineShop", sql.Int, parseInt(shopId, 10));
+        request.input("lineCode", sql.NVarChar(100), lineCode);
+        request.input("targetDate", sql.NVarChar(50), cleanDate);
+
+        const result = await request.query(`
+            SELECT *
+            FROM FourMChangeMonitoring
+            WHERE machineShop = @machineShop
+              AND lineCode = @lineCode
+              AND LEFT(LTRIM(dateShift), 10) = @targetDate
+            ORDER BY mcNo ASC, dateShift ASC, slNo ASC, id ASC
+        `);
+
+        const rows = result.recordset;
+        if (!rows || rows.length === 0) {
+            return res.status(200).json([]);
+        }
+
+        // Group by machineNo + date + shift so each machine/shift submission is one row
+        const groupedMap = new Map();
+        rows.forEach((r) => {
+            const parts = String(r.dateShift || "").trim().split(/\s+/);
+            const rDate = parts[0] || cleanDate;
+            const rShift = parts[1] || "I";
+            const key = `${r.mcNo || "NA"}_${rDate}_${rShift}`;
+
+            if (!groupedMap.has(key)) {
+                groupedMap.set(key, {
+                    key,
+                    machineShop: r.machineShop,
+                    lineCode: r.lineCode,
+                    partName: r.partName || "",
+                    machineNo: r.mcNo || "",
+                    checklistDate: rDate,
+                    shift: rShift,
+                    hodSign: r.hodSign || "",
+                    items: []
+                });
+            }
+
+            groupedMap.get(key).items.push({
+                id: r.id,
+                slNo: r.slNo,
+                dateShift: r.dateShift || `${rDate} ${rShift}`,
+                mcNo: r.mcNo || "",
+                typeOf4M: r.typeOf4M || "",
+                description: r.description || "",
+                firstPart: r.firstPart || "",
+                lastPart: r.lastPart || "",
+                inspectionFrequency: r.inspectionFrequency || "",
+                retroChecking: r.retroChecking || "",
+                quarantine: r.quarantine || "",
+                partIdentification: r.partIdentification || "",
+                internalCommunication: r.internalCommunication || "",
+                inchargeSign: r.inchargeSign || ""
+            });
+        });
+
+        return res.status(200).json(Array.from(groupedMap.values()));
+    } catch (err) {
+        console.error("Error fetching admin 4M records:", err);
+        return res.status(500).json({ error: "Failed to fetch records" });
+    }
+};
+
+// ============================================================
+// ADMIN: UPDATE EXISTING 4M CHANGE MONITORING SUBMISSION
+// ============================================================
+const updateFourMRecord = async (req, res) => {
+    const { hodSign, items } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: "No items provided for update" });
+    }
+
+    let transaction;
+    try {
+        transaction = new sql.Transaction();
+        await transaction.begin();
+
+        for (const item of items) {
+            await transaction.request()
+                .input("id", sql.Int, item.id)
+                .input("typeOf4M", sql.NVarChar(255), item.typeOf4M || null)
+                .input("description", sql.NVarChar(sql.MAX), item.description || null)
+                .input("firstPart", sql.NVarChar(100), item.firstPart || null)
+                .input("lastPart", sql.NVarChar(100), item.lastPart || null)
+                .input("inspectionFrequency", sql.NVarChar(255), item.inspectionFrequency || null)
+                .input("retroChecking", sql.NVarChar(255), item.retroChecking || null)
+                .input("quarantine", sql.NVarChar(255), item.quarantine || null)
+                .input("partIdentification", sql.NVarChar(255), item.partIdentification || null)
+                .input("internalCommunication", sql.NVarChar(255), item.internalCommunication || null)
+                .input("inchargeSign", sql.NVarChar(255), item.inchargeSign || null)
+                .input("hodSign", sql.NVarChar(255), hodSign || null)
+                .query(`
+                    UPDATE FourMChangeMonitoring
+                    SET
+                        typeOf4M = @typeOf4M,
+                        description = @description,
+                        firstPart = @firstPart,
+                        lastPart = @lastPart,
+                        inspectionFrequency = @inspectionFrequency,
+                        retroChecking = @retroChecking,
+                        quarantine = @quarantine,
+                        partIdentification = @partIdentification,
+                        internalCommunication = @internalCommunication,
+                        inchargeSign = @inchargeSign,
+                        hodSign = @hodSign
+                    WHERE id = @id
+                `);
+        }
+
+        await transaction.commit();
+        return res.status(200).json({ message: "4M Change Monitoring record updated successfully" });
+    } catch (err) {
+        console.error("Error updating 4M record:", err);
+        if (transaction) {
+            try { await transaction.rollback(); } catch (e) {}
+        }
+        return res.status(500).json({ error: "Failed to update 4M record" });
+    }
+};
+
 module.exports = {
     getFourMChangeMonitoringDetails,
     getFourMChangeMonitoringLineDetails,
@@ -665,5 +853,7 @@ module.exports = {
     saveFourMChangeMonitoring,
     getPendingHODReports,
     signHODApproval,
-    generate4MReport
+    generate4MReport,
+    getFourMRecordsByDateAndLine,
+    updateFourMRecord
 };

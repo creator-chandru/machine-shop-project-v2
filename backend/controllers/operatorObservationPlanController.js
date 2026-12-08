@@ -529,11 +529,109 @@ const removeEmployeeNumberOption = async (req, res) => {
     });
   }
 };
+// 6. ADMIN: GET RECORDS FOR FORM EDITOR
+const getAdminObservationPlanRecords = async (req, res) => {
+  try {
+    const { shopId, date } = req.query;
+    if (!shopId || !date) {
+      return res.status(400).json({ error: 'shopId and date are required' });
+    }
+
+    const request = new sql.Request();
+    request.input('machineShop', sql.Int, parseInt(shopId, 10));
+    request.input('planDate', sql.Date, String(date).split('T')[0]);
+
+    const result = await request.query(`
+      SELECT
+        id, machineShop, empName, empNo,
+        CONVERT(VARCHAR(10), doj, 23) AS doj,
+        planNo,
+        CONVERT(VARCHAR(16), planDateTime, 126) AS planDateTime,
+        actualStatus,
+        shiftInchargeSignature
+      FROM OperatorObservationPlan
+      WHERE machineShop = @machineShop
+        AND CONVERT(date, planDateTime) = @planDate
+      ORDER BY empNo ASC, planNo ASC
+    `);
+
+    const grouped = new Map();
+    (result.recordset || []).forEach((r) => {
+      if (!grouped.has(r.empNo)) {
+        grouped.set(r.empNo, {
+          key: r.empNo,
+          empNo: r.empNo,
+          empName: r.empName || '',
+          doj: r.doj || '',
+          checklistDate: String(date).split('T')[0],
+          lineCode: '-',
+          machineNo: r.empNo,
+          partName: r.empName || '-',
+          shiftInchargeSignature: r.shiftInchargeSignature || '',
+          items: [],
+        });
+      }
+      grouped.get(r.empNo).items.push({
+        id: r.id,
+        planNo: r.planNo,
+        planDateTime: r.planDateTime || '',
+        actualStatus: r.actualStatus || '',
+      });
+    });
+
+    return res.status(200).json(Array.from(grouped.values()));
+  } catch (err) {
+    console.error('Error fetching admin observation plan records:', err);
+    return res.status(500).json({ error: 'Failed to fetch observation plan records' });
+  }
+};
+
+// 7. ADMIN: UPDATE RECORD FROM FORM EDITOR
+const updateAdminObservationPlanRecord = async (req, res) => {
+  const { empName, shiftInchargeSignature, items } = req.body;
+  let transaction;
+
+  try {
+    transaction = new sql.Transaction();
+    await transaction.begin();
+
+    for (const item of items || []) {
+      const planDateTime = toSqlDateTime(item.planDateTime);
+      const actual = normalizeActual(item.actualStatus);
+
+      await new sql.Request(transaction)
+        .input('id', sql.Int, parseInt(item.id, 10))
+        .input('empName', sql.NVarChar(100), empName || '')
+        .input('planDateTime', sql.VarChar(25), planDateTime)
+        .input('actualStatus', sql.NVarChar(20), actual)
+        .input('signature', sql.NVarChar(100), String(shiftInchargeSignature || ''))
+        .query(`
+          UPDATE OperatorObservationPlan
+          SET
+            empName = @empName,
+            planDateTime = CASE WHEN @planDateTime IS NOT NULL THEN CONVERT(datetime, @planDateTime, 126) ELSE planDateTime END,
+            actualStatus = @actualStatus,
+            shiftInchargeSignature = @signature,
+            updatedAt = GETDATE()
+          WHERE id = @id
+        `);
+    }
+
+    await transaction.commit();
+    return res.status(200).json({ message: 'Operator Observation Plan updated successfully' });
+  } catch (err) {
+    if (transaction) try { await transaction.rollback(); } catch (_) {}
+    console.error('Error updating admin observation plan record:', err);
+    return res.status(500).json({ error: 'Failed to update observation plan record' });
+  }
+};
 
 module.exports = {
   getEmployeePlans,
   saveOperatorObservationPlan,
   generateReport,
   getEmployeeNumberOptions,
-  removeEmployeeNumberOption
+  removeEmployeeNumberOption,
+  getAdminObservationPlanRecords,
+  updateAdminObservationPlanRecord
 };

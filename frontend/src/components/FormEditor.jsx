@@ -20,6 +20,7 @@ import {
   ListChecks,
   Bot,
   ArrowLeftRight,
+  CalendarCheck,
   FileDown,
   Edit3,
   Calendar,
@@ -175,6 +176,17 @@ const FORMS = [
     recordsEndpoint: "/api/operator-observation-sheet/admin/records",
     updateEndpoint: "/api/operator-observation-sheet/admin/update",
     pdfPrefix: "OperatorObservation",
+  },
+  {
+    id: "operator-observation-plan",
+    title: "Operator Observation Plan",
+    code: "QF/07/MPD-14",
+    description: "Edit submitted operator observation plans by date.",
+    icon: CalendarCheck,
+    reportEndpoint: "/api/operator-observation-plan/report",
+    recordsEndpoint: "/api/operator-observation-plan/admin/records",
+    updateEndpoint: "/api/operator-observation-plan/admin/update",
+    pdfPrefix: "OperatorObservationPlan",
   },
   {
     id: "competency-evaluation",
@@ -364,6 +376,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     if (!activeEditForm) return;
     const needsLineCode = ![
       "operator-observation",
+      "operator-observation-plan",
       "competency-evaluation",
       "corrective-action",
       "eight-d",
@@ -554,6 +567,12 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           approvedBy: selectedRecord.approvedBy,
           items: selectedRecord.items,
         };
+      } else if (activeEditForm.id === "operator-observation-plan") {
+        payload = {
+          empName: selectedRecord.empName,
+          shiftInchargeSignature: selectedRecord.shiftInchargeSignature,
+          items: selectedRecord.items,
+        };
       } else if (activeEditForm.id === "competency-evaluation") {
         payload = {
           name: selectedRecord.name,
@@ -721,6 +740,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isIdleTime = activeEditForm?.id === "daily-production-idle-time";
   const isBreakdown = activeEditForm?.id === "breakdown-intimation";
   const isObservation = activeEditForm?.id === "operator-observation";
+  const isObservationPlan = activeEditForm?.id === "operator-observation-plan";
   const isCompetency = activeEditForm?.id === "competency-evaluation";
   const isCorrectiveAction = activeEditForm?.id === "corrective-action";
   const isJigFixture = activeEditForm?.id === "jig-fixture";
@@ -731,7 +751,12 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isRobotControls = activeEditForm?.id === "robot-controls";
   const isRobotManual = activeEditForm?.id === "robot-manual";
   const hideLineCodeFilter =
-    isObservation || isCompetency || isCorrectiveAction || isEightD || isJobSetup;
+    isObservation ||
+    isObservationPlan ||
+    isCompetency ||
+    isCorrectiveAction ||
+    isEightD ||
+    isJobSetup;
 
   const getAirGapMatrix = () => {
     if (!selectedRecord?.items) return [];
@@ -900,6 +925,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       ? `Editing Line: ${selectedRecord.lineCode} (${selectedRecord.checklistDate})`
                       : isObservation
                       ? `Editing Employee: ${selectedRecord.employeeName} (${selectedRecord.employeeCode}) — ${selectedRecord.checklistDate}`
+                      : isObservationPlan
+                      ? `Editing Employee: ${selectedRecord.empName} (${selectedRecord.empNo}) — ${selectedRecord.checklistDate}`
                       : isCompetency
                       ? `Editing Employee: ${selectedRecord.name} (${selectedRecord.employeeNo}) — ${selectedRecord.checklistDate}`
                       : isCorrectiveAction
@@ -991,7 +1018,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 ? "Machines"
                                 : isIdleTime || isJigFixture || isAllotment || isLpa || isRobotManual
                                 ? "Line Code"
-                                : isObservation || isCompetency
+                                : isObservation || isObservationPlan || isCompetency
                                 ? "Emp No"
                                 : isCorrectiveAction
                                 ? "Shop"
@@ -1021,7 +1048,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               </>
                             )}
                             <th className="p-3 border-b">
-                              {isObservation || isCompetency
+                              {isObservation || isObservationPlan || isCompetency
                                 ? "Employee Name"
                                 : isBreakdown
                                 ? "Plant Name"
@@ -1049,6 +1076,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <th className="p-3 border-b">Department</th>
                                 <th className="p-3 border-b">Marks %</th>
                                 <th className="p-3 border-b">Approved By</th>
+                              </>
+                            )}
+                            {isObservationPlan && (
+                              <>
+                                <th className="p-3 border-b">DOJ</th>
+                                <th className="p-3 border-b">Plans</th>
+                                <th className="p-3 border-b">Shift Incharge</th>
                               </>
                             )}
                             {isCompetency && (
@@ -1112,6 +1146,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                               !isIdleTime &&
                               !isBreakdown &&
                               !isObservation &&
+                              !isObservationPlan &&
                               !isCompetency &&
                               !isCorrectiveAction &&
                               !isJigFixture &&
@@ -1238,6 +1273,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     </td>
                                   </>
                                 )}
+                                {isObservationPlan && (
+                                  <>
+                                    <td className="p-3">{rec.doj || "-"}</td>
+                                    <td className="p-3 font-semibold">{rec.items?.length || 0} plans</td>
+                                    <td className="p-3 font-semibold text-green-700">
+                                      {rec.shiftInchargeSignature || "Pending"}
+                                    </td>
+                                  </>
+                                )}
                                 {isCompetency && (
                                   <>
                                     <td className="p-3">{rec.line || "-"}</td>
@@ -1323,6 +1367,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   !isIdleTime &&
                                   !isBreakdown &&
                                   !isObservation &&
+                                  !isObservationPlan &&
                                   !isCompetency &&
                                   !isCorrectiveAction &&
                                   !isJigFixture &&
@@ -1461,6 +1506,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                         !isDailyProduction &&
                         !isIdleTime &&
                         !isObservation &&
+                        !isObservationPlan &&
                         !isCompetency &&
                         !isCorrectiveAction &&
                         !isJigFixture &&
@@ -1481,6 +1527,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       <span>
                         {isObservation
                           ? `EMP: ${selectedRecord.employeeName}`
+                          : isObservationPlan
+                          ? `EMP: ${selectedRecord.empName}`
                           : isCompetency
                           ? `EMP: ${selectedRecord.name}`
                           : `PART: ${selectedRecord.partName}`}
@@ -1534,9 +1582,38 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                           type="text"
                           value={selectedRecord.hodSign || ""}
                           onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, hodSign: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                    </div>
+                  ) : isObservationPlan ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Employee Name
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.empName || ""}
+                          onChange={(e) =>
+                            setSelectedRecord((prev) => ({ ...prev, empName: e.target.value }))
+                          }
+                          className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                          Shift Incharge Signature
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedRecord.shiftInchargeSignature || ""}
+                          onChange={(e) =>
                             setSelectedRecord((prev) => ({
                               ...prev,
-                              hodSign: e.target.value,
+                              shiftInchargeSignature: e.target.value,
                             }))
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
@@ -1553,10 +1630,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                           <select
                             value={selectedRecord.opNo || ""}
                             onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                opNo: e.target.value,
-                              }))
+                              setSelectedRecord((prev) => ({ ...prev, opNo: e.target.value }))
                             }
                             className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
                           >
@@ -1633,10 +1707,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             type="text"
                             value={selectedRecord.qcIncharge || ""}
                             onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                qcIncharge: e.target.value,
-                              }))
+                              setSelectedRecord((prev) => ({ ...prev, qcIncharge: e.target.value }))
                             }
                             className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
                           />
@@ -1875,10 +1946,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                             type="text"
                             value={selectedRecord.assignedHof || ""}
                             onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                assignedHof: e.target.value,
-                              }))
+                              setSelectedRecord((prev) => ({ ...prev, assignedHof: e.target.value }))
                             }
                             className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
                           />
@@ -3893,7 +3961,11 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   type="text"
                                   value={item.operationDescription || ""}
                                   onChange={(e) =>
-                                    handleItemChange(item.id, "operationDescription", e.target.value)
+                                    handleItemChange(
+                                      item.id,
+                                      "operationDescription",
+                                      e.target.value
+                                    )
                                   }
                                   className="w-full text-center border border-gray-300 rounded py-1 px-1"
                                 />
@@ -4166,6 +4238,48 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   }
                                   className="w-full text-center border border-gray-300 rounded py-1 px-1"
                                 />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    {isObservationPlan && (
+                      <table className="w-full border-collapse border border-gray-800 text-xs text-center">
+                        <thead className="bg-gray-100 text-gray-800 font-bold">
+                          <tr>
+                            <th className="border border-gray-800 p-2 w-20">Plan No</th>
+                            <th className="border border-gray-800 p-2">Plan (Date & Time)</th>
+                            <th className="border border-gray-800 p-2 w-48">Actual Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRecord.items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="border border-gray-800 p-2 font-medium">{item.planNo}</td>
+                              <td className="border border-gray-800 p-1">
+                                <input
+                                  type="datetime-local"
+                                  value={item.planDateTime || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "planDateTime", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 px-2"
+                                />
+                              </td>
+                              <td className="border border-gray-800 p-1">
+                                <select
+                                  value={item.actualStatus || ""}
+                                  onChange={(e) =>
+                                    handleItemChange(item.id, "actualStatus", e.target.value)
+                                  }
+                                  className="w-full text-center border border-gray-300 rounded py-1 font-bold"
+                                >
+                                  <option value="">Pending</option>
+                                  <option value="COMPLETED">COMPLETED</option>
+                                  <option value="NOT COMPLETED">NOT COMPLETED</option>
+                                </select>
                               </td>
                             </tr>
                           ))}

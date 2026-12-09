@@ -64,175 +64,270 @@ const getPartSets = async (req, res) => {
 };
 
 // ============================================================
+// SHARED HELPERS
+// ============================================================
+const safeJson = (raw, fallback) => {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  if (typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw); } catch (e) { return fallback; }
+};
+
+const parseFishbone = (raw) => {
+  const parsed = safeJson(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.map((item, idx) =>
+    typeof item === 'string' ? { text: item, side: idx % 2 === 0 ? 'left' : 'right' } : item
+  );
+};
+
+const isoDay = (v) => {
+  if (!v) return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
+};
+
+const blank3Closure = () => [
+  { teamMembers: '', teamLeader: '', prodQualityHead: '' },
+  { teamMembers: '', teamLeader: '', prodQualityHead: '' },
+  { teamMembers: '', teamLeader: '', prodQualityHead: '' },
+];
+
+// DB row -> full API object
+const formatEightDRow = (r) => {
+  const vRaw = safeJson(r.VerificationQuestions, {});
+  const v = vRaw && typeof vRaw === 'object' ? vRaw : {};
+
+  let eff = safeJson(r.EffectivenessMonitoring, null);
+  if (!Array.isArray(eff)) eff = Array.isArray(v.effectiveness) ? v.effectiveness : [];
+  if (eff.length === 0) {
+    eff = [
+      { month: '', rejQty: '', rejPct: '' },
+      { month: '', rejQty: '', rejPct: '' },
+      { month: '', rejQty: '', rejPct: '' },
+    ];
+  }
+
+  const team = safeJson(r.TeamMembers, null);
+
+  return {
+    id: r.Id,
+    header: {
+      machineShop: r.MachineShop,
+      date: isoDay(r.ReportDate),
+      shift: r.Shift || '1ST',
+      customer: r.Customer || '',
+      partName: r.PartName || '',
+      partNo: r.PartNo || '',
+      category: r.Category || '',
+      problemFoundBy: r.ProblemFoundBy || '',
+      problemFoundByOther: r.ProblemFoundByOther || '',
+      assignedQc: r.assignedQc || '',
+      assignedPe: r.assignedPe || '',
+      assignedHof: r.assignedHof || '',
+    },
+    teamMembers: Array.isArray(team) ? team : ['', '', '', '', '', ''],
+    problemScope: r.ProblemScope || '',
+    emergencyActions: {
+      qualityAlert: Boolean(r.QualityAlert),
+      segregationCustomerQty: r.Segregation_Customer_Qty || '',
+      segregationCustomerNotOk: r.Segregation_Customer_NotOk || '',
+      segregationFGQty: r.Segregation_FG_Qty || '',
+      segregationFGNotOk: r.Segregation_FG_NotOk || '',
+      segregationWIPQty: r.Segregation_WIP_Qty || '',
+      segregationWIPNotOk: r.Segregation_WIP_NotOk || '',
+      customerVisitRequired: r.IsCustomerVisitRequired || '',
+    },
+    problemDescription: r.ProblemDescription || '',
+    processFlow: safeJson(r.ProcessFlowSketch, ['']),
+    interimActions: safeJson(r.InterimActions, []),
+    fishbone: {
+      man: parseFishbone(r.FishboneMan),
+      machine: parseFishbone(r.FishboneMachine),
+      method: parseFishbone(r.FishboneMethod),
+      material: parseFishbone(r.FishboneMaterial),
+      problem: r.FishboneProblem || '',
+    },
+    validationRows: safeJson(r.ValidationRows, []),
+    fiveWhy: {
+      occurrence: safeJson(r.FiveWhyOccurrence, {}),
+      detection: safeJson(r.FiveWhyDetection, {}),
+      system: safeJson(r.FiveWhySystem, {}),
+      pfmeaIncluded: r.PfmeaIncluded || '',
+      pfmeaRpn: r.PfmeaRpn || '',
+    },
+    solution: {
+      developingSolution: r.DevelopingSolution || '',
+      trialRun: r.TrialRunDetails || '',
+      trialRunDate: isoDay(r.TrialRunDate),
+      trialRunSequence: r.TrialRunSequence || '',
+    },
+    correctiveActions: safeJson(r.CorrectiveActions, []),
+    verification: {
+      ...v,
+      lessonsLearned: r.LessonsLearned || v.lessonsLearned || '',
+      issueResolved: r.IssueResolved || v.issueResolved || '',
+      dateClosed: isoDay(r.DateClosed) || v.dateClosed || '',
+      assignedTo: r.AssignedTo || v.assignedTo || '',
+      trackingNo: r.TrackingNo || v.trackingNo || '',
+      effectiveness: eff,
+      horizontalDeployment: r.HorizontalDeployment || v.horizontalDeployment || '',
+      closureSignOff: Array.isArray(v.closureSignOff) ? v.closureSignOff : blank3Closure(),
+    },
+    signatures: {
+      shiftSupervisorProduction: r.Sign_ShiftIncharge || r.Sign_TeamLeader || '',
+      shiftSupervisorQuality: r.Sign_QualityHead || '',
+      productionEngineer: r.Sign_ProductionHead || '',
+      hofProduction: r.Sign_HOFProduction || '',
+      teamLeader: r.Sign_TeamLeader || r.Sign_ShiftIncharge || '',
+      productionHead: r.Sign_ProductionHead || '',
+      qualityHead: r.Sign_QualityHead || '',
+    },
+    status: r.Status || 'Draft',
+  };
+};
+
+// Binds every column as a SQL input (used by save + admin update). Returns the status.
+const bindEightDInputs = (request, body, allowStatusOverride = false) => {
+  const {
+    header, teamMembers, problemScope, emergencyActions, problemDescription, processFlow,
+    interimActions, fishbone, validationRows, fiveWhy, solution, correctiveActions,
+    verification, signatures,
+  } = body;
+
+  const reportDate = header?.date ? String(header.date).split('T')[0] : null;
+
+  request.input('MachineShop', sql.NVarChar(50), String(header?.machineShop || '3'));
+  request.input('ReportDate', sql.Date, reportDate);
+  request.input('Shift', sql.NVarChar(10), header?.shift || '1ST');
+  request.input('Customer', sql.NVarChar(100), header?.customer || '');
+  request.input('PartName', sql.NVarChar(150), header?.partName || '');
+  request.input('PartNo', sql.NVarChar(100), header?.partNo || '');
+  request.input('Category', sql.NVarChar(50), header?.category || '');
+  request.input('ProblemFoundBy', sql.NVarChar(50), header?.problemFoundBy || '');
+  request.input('ProblemFoundByOther', sql.NVarChar(100), header?.problemFoundByOther || '');
+  request.input('assignedQc', sql.NVarChar(100), String(header?.assignedQc || body?.assignedQc || '').trim());
+  request.input('assignedPe', sql.NVarChar(100), String(header?.assignedPe || body?.assignedPe || '').trim());
+  request.input('assignedHof', sql.NVarChar(100), String(header?.assignedHof || body?.assignedHof || '').trim());
+
+  request.input('TeamMembers', sql.NVarChar(sql.MAX), JSON.stringify(teamMembers || []));
+  request.input('ProblemScope', sql.NVarChar(50), problemScope || '');
+  request.input('QualityAlert', sql.Bit, emergencyActions?.qualityAlert ? 1 : 0);
+  request.input('Segregation_Customer_Qty', sql.NVarChar(50), emergencyActions?.segregationCustomerQty || '');
+  request.input('Segregation_Customer_NotOk', sql.NVarChar(50), emergencyActions?.segregationCustomerNotOk || '');
+  request.input('Segregation_FG_Qty', sql.NVarChar(50), emergencyActions?.segregationFGQty || '');
+  request.input('Segregation_FG_NotOk', sql.NVarChar(50), emergencyActions?.segregationFGNotOk || '');
+  request.input('Segregation_WIP_Qty', sql.NVarChar(50), emergencyActions?.segregationWIPQty || '');
+  request.input('Segregation_WIP_NotOk', sql.NVarChar(50), emergencyActions?.segregationWIPNotOk || '');
+  request.input('IsCustomerVisitRequired', sql.NVarChar(10), emergencyActions?.customerVisitRequired || '');
+  request.input('ProblemDescription', sql.NVarChar(sql.MAX), problemDescription || '');
+  request.input('ProcessFlowSketch', sql.NVarChar(sql.MAX), JSON.stringify(processFlow || []));
+  request.input('InterimActions', sql.NVarChar(sql.MAX), JSON.stringify(interimActions || []));
+  request.input('FishboneMan', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.man || []));
+  request.input('FishboneMachine', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.machine || []));
+  request.input('FishboneMethod', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.method || []));
+  request.input('FishboneMaterial', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.material || []));
+  request.input('FishboneProblem', sql.NVarChar(255), fishbone?.problem || '');
+  request.input('ValidationRows', sql.NVarChar(sql.MAX), JSON.stringify(validationRows || []));
+  request.input('FiveWhyOccurrence', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.occurrence || {}));
+  request.input('FiveWhyDetection', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.detection || {}));
+  request.input('FiveWhySystem', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.system || {}));
+  request.input('PfmeaIncluded', sql.NVarChar(10), fiveWhy?.pfmeaIncluded || '');
+  request.input('PfmeaRpn', sql.NVarChar(50), fiveWhy?.pfmeaRpn || '');
+  request.input('DevelopingSolution', sql.NVarChar(sql.MAX), solution?.developingSolution || '');
+  request.input('TrialRunDetails', sql.NVarChar(sql.MAX), solution?.trialRun || '');
+  request.input('TrialRunDate', sql.Date, solution?.trialRunDate ? String(solution.trialRunDate).split('T')[0] : null);
+  request.input('TrialRunSequence', sql.NVarChar(100), solution?.trialRunSequence || '');
+  request.input('CorrectiveActions', sql.NVarChar(sql.MAX), JSON.stringify(correctiveActions || []));
+  request.input('VerificationQuestions', sql.NVarChar(sql.MAX), JSON.stringify(verification || {}));
+  request.input('LessonsLearned', sql.NVarChar(sql.MAX), verification?.lessonsLearned || '');
+  request.input('IssueResolved', sql.NVarChar(10), verification?.issueResolved || '');
+  request.input('DateClosed', sql.Date, verification?.dateClosed ? String(verification.dateClosed).split('T')[0] : null);
+  request.input('AssignedTo', sql.NVarChar(100), verification?.assignedTo || '');
+  request.input('TrackingNo', sql.NVarChar(100), verification?.trackingNo || '');
+  request.input('EffectivenessMonitoring', sql.NVarChar(sql.MAX), JSON.stringify(verification?.effectiveness || []));
+  request.input('HorizontalDeployment', sql.NVarChar(sql.MAX), verification?.horizontalDeployment || '');
+
+  const shiftInchargeSig = signatures?.shiftSupervisorProduction || signatures?.shiftIncharge || '';
+  const teamLeaderSig = signatures?.teamLeader || shiftInchargeSig;
+  const qualityHeadSig = signatures?.shiftSupervisorQuality || signatures?.qualityHead || '';
+  const peSignature = signatures?.productionEngineer || signatures?.productionHead || '';
+  const hofSignature = signatures?.hofProduction || '';
+
+  request.input('Sign_TeamLeader', sql.NVarChar(100), teamLeaderSig);
+  request.input('Sign_ProductionHead', sql.NVarChar(100), peSignature);
+  request.input('Sign_QualityHead', sql.NVarChar(100), qualityHeadSig);
+  request.input('Sign_ShiftIncharge', sql.NVarChar(100), shiftInchargeSig);
+  request.input('Sign_HOFProduction', sql.NVarChar(100), hofSignature);
+
+  const isFullyApproved = Boolean(
+    teamLeaderSig && qualityHeadSig && peSignature && hofSignature &&
+    !teamLeaderSig.includes('Pending') && !qualityHeadSig.includes('Pending') &&
+    !peSignature.includes('Pending') && !hofSignature.includes('Pending')
+  );
+  let status = isFullyApproved ? 'Completed' : 'Submitted';
+  if (allowStatusOverride && body?.status) status = String(body.status).trim();
+  request.input('Status', sql.NVarChar(50), status);
+  return status;
+};
+
+const EIGHTD_UPDATE_SQL = `
+  UPDATE EightDProblemSolvingReport SET
+    MachineShop = @MachineShop, ReportDate = @ReportDate, Shift = @Shift,
+    Customer = @Customer, PartName = @PartName, PartNo = @PartNo,
+    Category = @Category, ProblemFoundBy = @ProblemFoundBy, ProblemFoundByOther = @ProblemFoundByOther,
+    TeamMembers = @TeamMembers, ProblemScope = @ProblemScope, QualityAlert = @QualityAlert,
+    Segregation_Customer_Qty = @Segregation_Customer_Qty, Segregation_Customer_NotOk = @Segregation_Customer_NotOk,
+    Segregation_FG_Qty = @Segregation_FG_Qty, Segregation_FG_NotOk = @Segregation_FG_NotOk,
+    Segregation_WIP_Qty = @Segregation_WIP_Qty, Segregation_WIP_NotOk = @Segregation_WIP_NotOk,
+    IsCustomerVisitRequired = @IsCustomerVisitRequired, ProblemDescription = @ProblemDescription,
+    ProcessFlowSketch = @ProcessFlowSketch, InterimActions = @InterimActions,
+    FishboneMan = @FishboneMan, FishboneMachine = @FishboneMachine, FishboneMethod = @FishboneMethod,
+    FishboneMaterial = @FishboneMaterial, FishboneProblem = @FishboneProblem,
+    ValidationRows = @ValidationRows, FiveWhyOccurrence = @FiveWhyOccurrence, FiveWhyDetection = @FiveWhyDetection,
+    FiveWhySystem = @FiveWhySystem, PfmeaIncluded = @PfmeaIncluded, PfmeaRpn = @PfmeaRpn,
+    DevelopingSolution = @DevelopingSolution, TrialRunDetails = @TrialRunDetails,
+    TrialRunDate = @TrialRunDate, TrialRunSequence = @TrialRunSequence,
+    CorrectiveActions = @CorrectiveActions, VerificationQuestions = @VerificationQuestions,
+    LessonsLearned = @LessonsLearned, IssueResolved = @IssueResolved, DateClosed = @DateClosed,
+    AssignedTo = @AssignedTo, TrackingNo = @TrackingNo, EffectivenessMonitoring = @EffectivenessMonitoring,
+    HorizontalDeployment = @HorizontalDeployment,
+    Sign_TeamLeader = @Sign_TeamLeader, Sign_ProductionHead = @Sign_ProductionHead,
+    Sign_QualityHead = @Sign_QualityHead, Sign_ShiftIncharge = @Sign_ShiftIncharge,
+    Sign_HOFProduction = @Sign_HOFProduction,
+    assignedQc = @assignedQc, assignedPe = @assignedPe, assignedHof = @assignedHof,
+    Status = @Status, UpdatedAt = GETDATE()
+  WHERE Id = @Id
+`;
+
+// ============================================================
 // 1. SAVE OR UPDATE 8D REPORT
 // ============================================================
 const saveEightDReport = async (req, res) => {
-  const {
-    header,
-    teamMembers,
-    problemScope,
-    emergencyActions,
-    problemDescription,
-    processFlow,
-    interimActions,
-    fishbone,
-    validationRows,
-    fiveWhy,
-    solution,
-    correctiveActions,
-    verification,
-    signatures
-  } = req.body;
-
   let transaction;
   try {
+    const header = req.body?.header || {};
     transaction = new sql.Transaction();
     await transaction.begin();
 
-    const machineShop = String(header?.machineShop || '3');
-    const reportDate = header?.date ? String(header.date).split('T')[0] : null;
-    const shift = header?.shift || '1ST';
-    const customer = header?.customer || '';
-    const partName = header?.partName || '';
-    const partNo = header?.partNo || '';
-    const category = header?.category || '';
-    const problemFoundBy = header?.problemFoundBy || '';
-    const problemFoundByOther = header?.problemFoundByOther || '';
-    const assignedQc = String(header?.assignedQc || req.body?.assignedQc || '').trim();
-    const assignedPe = String(header?.assignedPe || req.body?.assignedPe || '').trim();
-    const assignedHof = String(header?.assignedHof || req.body?.assignedHof || '').trim();
-
-    // Check existing record by Date + Shift + PartNo
     const checkReq = transaction.request();
-    checkReq.input('MachineShop', sql.NVarChar(50), machineShop);
-    checkReq.input('PartNo', sql.NVarChar(100), partNo);
-    checkReq.input('ReportDate', sql.Date, reportDate);
-    checkReq.input('Shift', sql.NVarChar(10), shift);
+    checkReq.input('MachineShop', sql.NVarChar(50), String(header.machineShop || '3'));
+    checkReq.input('PartNo', sql.NVarChar(100), header.partNo || '');
+    checkReq.input('ReportDate', sql.Date, header.date ? String(header.date).split('T')[0] : null);
+    checkReq.input('Shift', sql.NVarChar(10), header.shift || '1ST');
 
     const checkRes = await checkReq.query(`
-      SELECT Id FROM EightDProblemSolvingReport 
-      WHERE MachineShop = @MachineShop 
-        AND PartNo = @PartNo 
+      SELECT Id FROM EightDProblemSolvingReport
+      WHERE MachineShop = @MachineShop AND PartNo = @PartNo
         AND CONVERT(date, ReportDate) = CONVERT(date, @ReportDate)
         AND Shift = @Shift
     `);
 
     const request = transaction.request();
-    request.input('MachineShop', sql.NVarChar(50), machineShop);
-    request.input('ReportDate', sql.Date, reportDate);
-    request.input('Shift', sql.NVarChar(10), shift);
-    request.input('Customer', sql.NVarChar(100), customer);
-    request.input('PartName', sql.NVarChar(150), partName);
-    request.input('PartNo', sql.NVarChar(100), partNo);
-    request.input('Category', sql.NVarChar(50), category);
-    request.input('ProblemFoundBy', sql.NVarChar(50), problemFoundBy);
-    request.input('ProblemFoundByOther', sql.NVarChar(100), problemFoundByOther);
-    request.input('assignedQc', sql.NVarChar(100), assignedQc);
-    request.input('assignedPe', sql.NVarChar(100), assignedPe);
-    request.input('assignedHof', sql.NVarChar(100), assignedHof);
-
-    request.input('TeamMembers', sql.NVarChar(sql.MAX), JSON.stringify(teamMembers || []));
-    request.input('ProblemScope', sql.NVarChar(50), problemScope || '');
-    request.input('QualityAlert', sql.Bit, emergencyActions?.qualityAlert ? 1 : 0);
-    request.input('Segregation_Customer_Qty', sql.NVarChar(50), emergencyActions?.segregationCustomerQty || '');
-    request.input('Segregation_Customer_NotOk', sql.NVarChar(50), emergencyActions?.segregationCustomerNotOk || '');
-    request.input('Segregation_FG_Qty', sql.NVarChar(50), emergencyActions?.segregationFGQty || '');
-    request.input('Segregation_FG_NotOk', sql.NVarChar(50), emergencyActions?.segregationFGNotOk || '');
-    request.input('Segregation_WIP_Qty', sql.NVarChar(50), emergencyActions?.segregationWIPQty || '');
-    request.input('Segregation_WIP_NotOk', sql.NVarChar(50), emergencyActions?.segregationWIPNotOk || '');
-    request.input('IsCustomerVisitRequired', sql.NVarChar(10), emergencyActions?.customerVisitRequired || '');
-    request.input('ProblemDescription', sql.NVarChar(sql.MAX), problemDescription || '');
-    // processFlow steps are stored as { text, highlight } (legacy records hold plain strings)
-    request.input('ProcessFlowSketch', sql.NVarChar(sql.MAX), JSON.stringify(processFlow || []));
-
-    request.input('InterimActions', sql.NVarChar(sql.MAX), JSON.stringify(interimActions || []));
-    request.input('FishboneMan', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.man || []));
-    request.input('FishboneMachine', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.machine || []));
-    request.input('FishboneMethod', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.method || []));
-    request.input('FishboneMaterial', sql.NVarChar(sql.MAX), JSON.stringify(fishbone?.material || []));
-    request.input('FishboneProblem', sql.NVarChar(255), fishbone?.problem || '');
-
-    request.input('ValidationRows', sql.NVarChar(sql.MAX), JSON.stringify(validationRows || []));
-    request.input('FiveWhyOccurrence', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.occurrence || {}));
-    request.input('FiveWhyDetection', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.detection || {}));
-    request.input('FiveWhySystem', sql.NVarChar(sql.MAX), JSON.stringify(fiveWhy?.system || {}));
-    request.input('PfmeaIncluded', sql.NVarChar(10), fiveWhy?.pfmeaIncluded || '');
-    request.input('PfmeaRpn', sql.NVarChar(50), fiveWhy?.pfmeaRpn || '');
-
-    request.input('DevelopingSolution', sql.NVarChar(sql.MAX), solution?.developingSolution || '');
-    request.input('TrialRunDetails', sql.NVarChar(sql.MAX), solution?.trialRun || '');
-    request.input('TrialRunDate', sql.Date, solution?.trialRunDate ? solution.trialRunDate : null);
-    request.input('TrialRunSequence', sql.NVarChar(100), solution?.trialRunSequence || '');
-
-    request.input('CorrectiveActions', sql.NVarChar(sql.MAX), JSON.stringify(correctiveActions || []));
-    request.input('VerificationQuestions', sql.NVarChar(sql.MAX), JSON.stringify(verification || {}));
-    request.input('LessonsLearned', sql.NVarChar(sql.MAX), verification?.lessonsLearned || '');
-    request.input('IssueResolved', sql.NVarChar(10), verification?.issueResolved || '');
-    request.input('DateClosed', sql.Date, verification?.dateClosed ? verification.dateClosed : null);
-    request.input('AssignedTo', sql.NVarChar(100), verification?.assignedTo || '');
-    request.input('TrackingNo', sql.NVarChar(100), verification?.trackingNo || '');
-    request.input('EffectivenessMonitoring', sql.NVarChar(sql.MAX), JSON.stringify(verification?.effectiveness || []));
-    request.input('HorizontalDeployment', sql.NVarChar(sql.MAX), verification?.horizontalDeployment || '');
-
-    const shiftInchargeSig = signatures?.shiftSupervisorProduction || signatures?.shiftIncharge || '';
-    const teamLeaderSig = signatures?.teamLeader || shiftInchargeSig;
-    const qualityHeadSig = signatures?.shiftSupervisorQuality || signatures?.qualityHead || '';
-    const peSignature = signatures?.productionEngineer || signatures?.productionHead || '';
-    const hofSignature = signatures?.hofProduction || '';
-
-    request.input('Sign_TeamLeader', sql.NVarChar(100), teamLeaderSig);
-    request.input('Sign_ProductionHead', sql.NVarChar(100), peSignature);
-    request.input('Sign_QualityHead', sql.NVarChar(100), qualityHeadSig);
-    request.input('Sign_ShiftIncharge', sql.NVarChar(100), shiftInchargeSig);
-    request.input('Sign_HOFProduction', sql.NVarChar(100), hofSignature);
-
-    const isFullyApproved = Boolean(
-      teamLeaderSig &&
-      qualityHeadSig &&
-      peSignature &&
-      hofSignature &&
-      !teamLeaderSig.includes('Pending') &&
-      !qualityHeadSig.includes('Pending') &&
-      !peSignature.includes('Pending') &&
-      !hofSignature.includes('Pending')
-    );
-    const reportStatus = isFullyApproved ? 'Completed' : 'Submitted';
-    request.input('Status', sql.NVarChar(50), reportStatus);
+    bindEightDInputs(request, req.body);
 
     if (checkRes.recordset.length > 0) {
       request.input('Id', sql.Int, checkRes.recordset[0].Id);
-      await request.query(`
-        UPDATE EightDProblemSolvingReport SET
-          Customer = @Customer, PartName = @PartName, PartNo = @PartNo,
-          Category = @Category, ProblemFoundBy = @ProblemFoundBy, ProblemFoundByOther = @ProblemFoundByOther,
-          TeamMembers = @TeamMembers, ProblemScope = @ProblemScope, QualityAlert = @QualityAlert,
-          Segregation_Customer_Qty = @Segregation_Customer_Qty, Segregation_Customer_NotOk = @Segregation_Customer_NotOk,
-          Segregation_FG_Qty = @Segregation_FG_Qty, Segregation_FG_NotOk = @Segregation_FG_NotOk,
-          Segregation_WIP_Qty = @Segregation_WIP_Qty, Segregation_WIP_NotOk = @Segregation_WIP_NotOk,
-          IsCustomerVisitRequired = @IsCustomerVisitRequired, ProblemDescription = @ProblemDescription,
-          ProcessFlowSketch = @ProcessFlowSketch, InterimActions = @InterimActions,
-          FishboneMan = @FishboneMan, FishboneMachine = @FishboneMachine, FishboneMethod = @FishboneMethod,
-          FishboneMaterial = @FishboneMaterial, FishboneProblem = @FishboneProblem,
-          ValidationRows = @ValidationRows, FiveWhyOccurrence = @FiveWhyOccurrence, FiveWhyDetection = @FiveWhyDetection,
-          FiveWhySystem = @FiveWhySystem, PfmeaIncluded = @PfmeaIncluded, PfmeaRpn = @PfmeaRpn,
-          DevelopingSolution = @DevelopingSolution, TrialRunDetails = @TrialRunDetails,
-          TrialRunDate = @TrialRunDate, TrialRunSequence = @TrialRunSequence,
-          CorrectiveActions = @CorrectiveActions, VerificationQuestions = @VerificationQuestions,
-          LessonsLearned = @LessonsLearned, IssueResolved = @IssueResolved, DateClosed = @DateClosed,
-          AssignedTo = @AssignedTo, TrackingNo = @TrackingNo, EffectivenessMonitoring = @EffectivenessMonitoring,
-          HorizontalDeployment = @HorizontalDeployment,
-          Sign_TeamLeader = @Sign_TeamLeader,
-          Sign_ProductionHead = @Sign_ProductionHead,
-          Sign_QualityHead = @Sign_QualityHead,
-          Sign_ShiftIncharge = @Sign_ShiftIncharge,
-          Sign_HOFProduction = @Sign_HOFProduction,
-          assignedQc = @assignedQc,
-          assignedPe = @assignedPe,
-          assignedHof = @assignedHof,
-          Status = @Status,
-          UpdatedAt = GETDATE()
-        WHERE Id = @Id
-      `);
+      await request.query(EIGHTD_UPDATE_SQL);
     } else {
       await request.query(`
         INSERT INTO EightDProblemSolvingReport (
@@ -304,129 +399,7 @@ const getEightDReports = async (req, res) => {
 
     query += ` ORDER BY Id DESC`;
     const result = await request.query(query);
-
-    const parseFishbone = (raw) => {
-      if (!raw) return [];
-      try {
-        const parsed = JSON.parse(raw);
-        return parsed.map((item, idx) =>
-          typeof item === "string" ? { text: item, side: idx % 2 === 0 ? "left" : "right" } : item
-        );
-      } catch (e) {
-        return [];
-      }
-    };
-
-    const formatted = result.recordset.map((r) => {
-      let parsedVerification = {};
-      try {
-        parsedVerification = r.VerificationQuestions ? JSON.parse(r.VerificationQuestions) : {};
-      } catch (e) {
-        parsedVerification = {};
-      }
-
-      let parsedEffectiveness = [];
-      try {
-        parsedEffectiveness = r.EffectivenessMonitoring
-          ? JSON.parse(r.EffectivenessMonitoring)
-          : parsedVerification.effectiveness || [];
-      } catch (e) {
-        parsedEffectiveness = [];
-      }
-
-      let parsedClosureSignOff = [];
-      try {
-        parsedClosureSignOff = parsedVerification.closureSignOff || [
-          { teamMembers: "", teamLeader: "", prodQualityHead: "" },
-          { teamMembers: "", teamLeader: "", prodQualityHead: "" },
-          { teamMembers: "", teamLeader: "", prodQualityHead: "" },
-        ];
-      } catch (e) {
-        parsedClosureSignOff = [];
-      }
-
-      return {
-        id: r.Id,
-        header: {
-          machineShop: r.MachineShop,
-          date: r.ReportDate ? new Date(r.ReportDate).toISOString().split('T')[0] : '',
-          shift: r.Shift || '1ST',
-          customer: r.Customer || '',
-          partName: r.PartName || '',
-          partNo: r.PartNo || '',
-          category: r.Category || '',
-          problemFoundBy: r.ProblemFoundBy || '',
-          problemFoundByOther: r.ProblemFoundByOther || '',
-          assignedQc: r.assignedQc || '',
-          assignedPe: r.assignedPe || '',
-          assignedHof: r.assignedHof || '',
-        },
-        teamMembers: r.TeamMembers ? JSON.parse(r.TeamMembers) : ["", "", "", "", "", ""],
-        problemScope: r.ProblemScope || '',
-        emergencyActions: {
-          qualityAlert: Boolean(r.QualityAlert),
-          segregationCustomerQty: r.Segregation_Customer_Qty || '',
-          segregationCustomerNotOk: r.Segregation_Customer_NotOk || '',
-          segregationFGQty: r.Segregation_FG_Qty || '',
-          segregationFGNotOk: r.Segregation_FG_NotOk || '',
-          segregationWIPQty: r.Segregation_WIP_Qty || '',
-          segregationWIPNotOk: r.Segregation_WIP_NotOk || '',
-          customerVisitRequired: r.IsCustomerVisitRequired || '',
-        },
-        problemDescription: r.ProblemDescription || '',
-        processFlow: r.ProcessFlowSketch ? JSON.parse(r.ProcessFlowSketch) : [""],
-        interimActions: r.InterimActions ? JSON.parse(r.InterimActions) : [],
-        fishbone: {
-          man: parseFishbone(r.FishboneMan),
-          machine: parseFishbone(r.FishboneMachine),
-          method: parseFishbone(r.FishboneMethod),
-          material: parseFishbone(r.FishboneMaterial),
-          problem: r.FishboneProblem || '',
-        },
-        validationRows: r.ValidationRows ? JSON.parse(r.ValidationRows) : [],
-        fiveWhy: {
-          occurrence: r.FiveWhyOccurrence ? JSON.parse(r.FiveWhyOccurrence) : {},
-          detection: r.FiveWhyDetection ? JSON.parse(r.FiveWhyDetection) : {},
-          system: r.FiveWhySystem ? JSON.parse(r.FiveWhySystem) : {},
-          pfmeaIncluded: r.PfmeaIncluded || '',
-          pfmeaRpn: r.PfmeaRpn || '',
-        },
-        solution: {
-          developingSolution: r.DevelopingSolution || '',
-          trialRun: r.TrialRunDetails || '',
-          trialRunDate: r.TrialRunDate ? new Date(r.TrialRunDate).toISOString().split('T')[0] : '',
-          trialRunSequence: r.TrialRunSequence || '',
-        },
-        correctiveActions: r.CorrectiveActions ? JSON.parse(r.CorrectiveActions) : [],
-        verification: {
-          ...parsedVerification,
-          lessonsLearned: r.LessonsLearned || parsedVerification.lessonsLearned || '',
-          issueResolved: r.IssueResolved || parsedVerification.issueResolved || '',
-          dateClosed: r.DateClosed ? new Date(r.DateClosed).toISOString().split('T')[0] : (parsedVerification.dateClosed || ''),
-          assignedTo: r.AssignedTo || parsedVerification.assignedTo || '',
-          trackingNo: r.TrackingNo || parsedVerification.trackingNo || '',
-          effectiveness: parsedEffectiveness.length > 0 ? parsedEffectiveness : [
-            { month: "", rejQty: "", rejPct: "" },
-            { month: "", rejQty: "", rejPct: "" },
-            { month: "", rejQty: "", rejPct: "" }
-          ],
-          horizontalDeployment: r.HorizontalDeployment || parsedVerification.horizontalDeployment || '',
-          closureSignOff: parsedClosureSignOff
-        },
-        signatures: {
-          shiftSupervisorProduction: r.Sign_ShiftIncharge || r.Sign_TeamLeader || '',
-          shiftSupervisorQuality: r.Sign_QualityHead || '',
-          productionEngineer: r.Sign_ProductionHead || '',
-          hofProduction: r.Sign_HOFProduction || '',
-          teamLeader: r.Sign_TeamLeader || r.Sign_ShiftIncharge || '',
-          productionHead: r.Sign_ProductionHead || '',
-          qualityHead: r.Sign_QualityHead || '',
-        },
-        status: r.Status || 'Draft',
-      };
-    });
-
-    res.status(200).json(formatted);
+    res.status(200).json(result.recordset.map(formatEightDRow));
   } catch (err) {
     console.error('Get 8D Reports Error:', err);
     res.status(500).json({ error: 'Failed to fetch 8D records' });
@@ -1461,7 +1434,7 @@ const generateEightDPdf = async (req, res) => {
   }
 };
 // ============================================================
-// 12. ADMIN: GET RECORDS FOR FORM EDITOR
+// 12. ADMIN: GET FULL RECORDS FOR FORM EDITOR
 // ============================================================
 const getAdminEightDRecords = async (req, res) => {
   try {
@@ -1475,40 +1448,31 @@ const getAdminEightDRecords = async (req, res) => {
     request.input('reportDate', sql.Date, String(date).split('T')[0]);
 
     const result = await request.query(`
-      SELECT
-        Id, MachineShop, FORMAT(ReportDate, 'yyyy-MM-dd') AS ReportDate,
-        Shift, Customer, PartName, PartNo, Category, ProblemFoundBy,
-        ProblemDescription, DevelopingSolution, TrialRunDetails,
-        Sign_ShiftIncharge, Sign_QualityHead, Sign_ProductionHead,
-        Sign_HOFProduction, Status
-      FROM EightDProblemSolvingReport
+      SELECT * FROM EightDProblemSolvingReport
       WHERE MachineShop = @machineShop
         AND CONVERT(date, ReportDate) = CONVERT(date, @reportDate)
       ORDER BY Id DESC
     `);
 
-    const records = (result.recordset || []).map((r) => ({
-      key: r.Id,
-      id: r.Id,
-      checklistDate: r.ReportDate,
-      lineCode: '-',
-      machineNo: r.PartNo || '-',
-      partName: r.PartName || '-',
-      shift: r.Shift || '1ST',
-      customer: r.Customer || '',
-      partNo: r.PartNo || '',
-      category: r.Category || '',
-      problemFoundBy: r.ProblemFoundBy || '',
-      problemDescription: r.ProblemDescription || '',
-      developingSolution: r.DevelopingSolution || '',
-      trialRunDetails: r.TrialRunDetails || '',
-      signShiftIncharge: r.Sign_ShiftIncharge || '',
-      signQualityHead: r.Sign_QualityHead || '',
-      signProductionHead: r.Sign_ProductionHead || '',
-      signHofProduction: r.Sign_HOFProduction || '',
-      status: r.Status || 'Submitted',
-      items: [],
-    }));
+    const records = (result.recordset || []).map((r) => {
+      const rec = formatEightDRow(r);
+      rec.processFlow = (Array.isArray(rec.processFlow) ? rec.processFlow : []).map((s) =>
+        typeof s === 'string'
+          ? { text: s, highlight: false }
+          : { text: (s && s.text) || '', highlight: Boolean(s && s.highlight) }
+      );
+      return {
+        ...rec,
+        key: r.Id,
+        checklistDate: rec.header.date,
+        lineCode: '-',
+        machineNo: rec.header.partNo || '-',
+        partName: rec.header.partName || '-',
+        partNo: rec.header.partNo || '',
+        shift: rec.header.shift || '1ST',
+        customer: rec.header.customer || '',
+      };
+    });
 
     return res.status(200).json(records);
   } catch (err) {
@@ -1518,71 +1482,20 @@ const getAdminEightDRecords = async (req, res) => {
 };
 
 // ============================================================
-// 13. ADMIN: UPDATE RECORD FROM FORM EDITOR
+// 13. ADMIN: UPDATE FULL RECORD FROM FORM EDITOR
 // ============================================================
 const updateAdminEightDRecord = async (req, res) => {
   try {
-    const {
-      id,
-      customer,
-      partName,
-      partNo,
-      shift,
-      category,
-      problemFoundBy,
-      problemDescription,
-      developingSolution,
-      trialRunDetails,
-      signShiftIncharge,
-      signQualityHead,
-      signProductionHead,
-      signHofProduction,
-      status,
-    } = req.body;
-
+    const id = parseInt(req.body?.id, 10);
     if (!id) return res.status(400).json({ error: 'Record id is required' });
+    if (!req.body?.header?.date) return res.status(400).json({ error: 'Report date is required' });
 
     const request = new sql.Request();
-    request.input('id', sql.Int, parseInt(id, 10));
-    request.input('Customer', sql.NVarChar(100), customer || '');
-    request.input('PartName', sql.NVarChar(150), partName || '');
-    request.input('PartNo', sql.NVarChar(100), partNo || '');
-    request.input('Shift', sql.NVarChar(10), shift || '1ST');
-    request.input('Category', sql.NVarChar(50), category || '');
-    request.input('ProblemFoundBy', sql.NVarChar(50), problemFoundBy || '');
-    request.input('ProblemDescription', sql.NVarChar(sql.MAX), problemDescription || '');
-    request.input('DevelopingSolution', sql.NVarChar(sql.MAX), developingSolution || '');
-    request.input('TrialRunDetails', sql.NVarChar(sql.MAX), trialRunDetails || '');
-    request.input('Sign_ShiftIncharge', sql.NVarChar(100), signShiftIncharge || '');
-    request.input('Sign_QualityHead', sql.NVarChar(100), signQualityHead || '');
-    request.input('Sign_ProductionHead', sql.NVarChar(100), signProductionHead || '');
-    request.input('Sign_HOFProduction', sql.NVarChar(100), signHofProduction || '');
-    request.input('Status', sql.NVarChar(50), status || 'Submitted');
+    bindEightDInputs(request, req.body, true);
+    request.input('Id', sql.Int, id);
 
-    const result = await request.query(`
-      UPDATE EightDProblemSolvingReport
-      SET
-        Customer = @Customer,
-        PartName = @PartName,
-        PartNo = @PartNo,
-        Shift = @Shift,
-        Category = @Category,
-        ProblemFoundBy = @ProblemFoundBy,
-        ProblemDescription = @ProblemDescription,
-        DevelopingSolution = @DevelopingSolution,
-        TrialRunDetails = @TrialRunDetails,
-        Sign_ShiftIncharge = @Sign_ShiftIncharge,
-        Sign_QualityHead = @Sign_QualityHead,
-        Sign_ProductionHead = @Sign_ProductionHead,
-        Sign_HOFProduction = @Sign_HOFProduction,
-        Status = @Status,
-        UpdatedAt = GETDATE()
-      WHERE Id = @id
-    `);
-
-    if (!result.rowsAffected[0]) {
-      return res.status(404).json({ error: 'Record not found' });
-    }
+    const result = await request.query(EIGHTD_UPDATE_SQL);
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: 'Record not found' });
 
     return res.status(200).json({ message: '8D Report updated successfully' });
   } catch (err) {

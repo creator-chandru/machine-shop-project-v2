@@ -29,7 +29,7 @@ import {
   ArrowLeft,
   Save,
 } from "lucide-react";
-
+import { EightDEditForm, JobSetupEditForm, JigFixtureEditForm } from "./AdminFormEditors";
 const PRE_OP_PARAM_META = {
   1: { label: "System pressure", specEditable: true },
   2: { label: "Clamping pressure", specEditable: true },
@@ -295,7 +295,55 @@ const FORMS = [
     pdfPrefix: "RobotManual",
   },
 ];
+// Forms whose PDF endpoint works per record (not per date range)
+const RECORD_PDF_FORMS = [
+  "eight-d",
+  "operator-allotment",
+  "operator-observation",
+  "operator-observation-plan",
+  "job-setup",
+];
 
+// Forms where the admin can edit every field
+const FULL_EDIT_FORMS = ["eight-d", "job-setup", "jig-fixture"];
+
+const buildRecordPdfParams = (formId, rec, shopId) => {
+  const q = new URLSearchParams();
+  const add = (k, v) => {
+    if (v !== undefined && v !== null && String(v) !== "") q.set(k, String(v));
+  };
+  switch (formId) {
+    case "eight-d":
+      add("shopId", shopId);
+      add("date", rec.checklistDate);
+      add("partNo", rec.partNo);
+      add("shift", rec.shift);
+      break;
+    case "operator-allotment":
+      add("date", rec.checklistDate);
+      add("lineCode", rec.lineCode);
+      break;
+    case "operator-observation":
+      add("machineShop", shopId);
+      add("employeeCode", rec.employeeCode);
+      add("testDate", rec.checklistDate);
+      break;
+    case "operator-observation-plan":
+      add("empNo", rec.empNo);
+      add("shopId", shopId);
+      break;
+    case "job-setup":
+      add("shopId", shopId);
+      add("partName", rec.partName);
+      add("date", rec.checklistDate);
+      add("shift", rec.shift);
+      add("operationNo", rec.operationNo);
+      break;
+    default:
+      break;
+  }
+  return q;
+};
 const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const API_BASE = process.env.REACT_APP_API_URL || "";
 
@@ -368,7 +416,48 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       setIsDownloadingPdf(false);
     }
   };
+  const triggerBlobDownload = (blob, filename) => {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  };
 
+  // Per-record PDF (8D, Job Setup, Allotment, Observation Sheet/Plan)
+  const handleDownloadRecordPdf = async (rec) => {
+    if (!activeEditForm) return;
+    try {
+      const token = localStorage.getItem("token");
+      const params = buildRecordPdfParams(activeEditForm.id, rec, shopId);
+      const res = await fetch(
+        `${API_BASE}${activeEditForm.reportEndpoint}?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.status === 404) throw new Error("No PDF data found for this record.");
+      if (!res.ok) throw new Error("Failed to download PDF report.");
+      const blob = await res.blob();
+      triggerBlobDownload(
+        blob,
+        `${activeEditForm.pdfPrefix}_Shop${shopId}_${rec.checklistDate || "record"}.pdf`
+      );
+      triggerToast("PDF downloaded successfully!", "success");
+    } catch (err) {
+      triggerToast(err.message || "Failed to generate PDF.", "error");
+    }
+  };
+
+  const handleCardPdfClick = (form) => {
+    if (RECORD_PDF_FORMS.includes(form.id)) {
+      openEditModal(form);
+      triggerToast("Select the date, load records, then use the PDF button on a row.", "success");
+    } else {
+      setActivePdfForm(form);
+    }
+  };
   // ============================================================
   // LOAD SUBMISSIONS BY DATE & LINE CODE
   // ============================================================
@@ -450,7 +539,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       const token = localStorage.getItem("token");
       let payload;
 
-      if (activeEditForm.id === "pre-operation") {
+        if (FULL_EDIT_FORMS.includes(activeEditForm.id)) {
+        payload = { ...selectedRecord };
+      } else if (activeEditForm.id === "pre-operation") {
         payload = {
           opNo: selectedRecord.opNo,
           operatorSignature: selectedRecord.operatorSignature,
@@ -813,7 +904,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setActivePdfForm(form)}
+                 onClick={() => handleCardPdfClick(form)}
                   className="flex-1 flex items-center justify-center gap-2 bg-[#2d2d2d] hover:bg-gray-900 text-white border border-[#4a4a4a] py-2.5 px-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
                 >
                   <FileDown className="w-4 h-4 text-[#ff9100]" />
@@ -1468,7 +1559,19 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     </td>
                                   </>
                                 )}
-                                <td className="p-3 text-center">
+                                                                <td className="p-3 text-center whitespace-nowrap">
+                                  {RECORD_PDF_FORMS.includes(activeEditForm.id) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDownloadRecordPdf(rec);
+                                      }}
+                                      className="inline-flex items-center gap-1 bg-[#2d2d2d] hover:bg-gray-700 text-white px-3 py-1.5 rounded text-xs font-bold uppercase mr-2"
+                                    >
+                                      <FileDown className="w-3.5 h-3.5" /> PDF
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -1536,8 +1639,14 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                     </div>
                   </div>
 
-                  {/* Editable Header Fields */}
-                  {isAirGap ? (
+                                    {/* Editable Header Fields */}
+                  {isEightD ? (
+                    <EightDEditForm record={selectedRecord} setRecord={setSelectedRecord} />
+                  ) : isJobSetup ? (
+                    <JobSetupEditForm record={selectedRecord} setRecord={setSelectedRecord} />
+                  ) : isJigFixture ? (
+                    <JigFixtureEditForm record={selectedRecord} setRecord={setSelectedRecord} />
+                  ) : isAirGap ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                       <div>
                         <label className="block text-xs font-bold text-gray-600 uppercase mb-1">

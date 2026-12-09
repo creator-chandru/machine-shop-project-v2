@@ -910,7 +910,7 @@ const getShopPartSets = async (req, res) => {
   }
 };
 // ============================================================
-// ADMIN: GET RECORDS FOR FORM EDITOR
+// ADMIN: GET FULL RECORDS FOR FORM EDITOR
 // ============================================================
 const getAdminJobSetupRecords = async (req, res) => {
   try {
@@ -927,8 +927,16 @@ const getAdminJobSetupRecords = async (req, res) => {
       SELECT
         Id, MachineShop, PartName, PartNo, OperationNo, OperationDescription,
         CONVERT(varchar(10), ReportDate, 23) AS ReportDate,
-        Shift, SetterName, SettingTime, TotalTime,
+        Shift, SetterName, ReasonForSetup,
+        SettingStartedAt, InspectionTimeStage, SettingFinishedAt, SettingTime,
+        InspectionTimeMetrology, TotalTime,
+        RunningItem, RunningMachineNo, RunningFixtureNo, RunningOperationChange,
+        RunningSignificantBreakdown, RunningMcNo, RunningDetail,
+        ChangeToItem, ChangeToMachineNo, ChangeToFixtureNo, ChangeToOperationChange,
+        ChangeToSignificantBreakdown,
+        ActualInspectionData,
         Sign_Inspector, Sign_ShiftIncharge, Sign_HofInspection, Sign_HofProduction,
+        AssignedQc, AssignedHofInspection, AssignedHofProduction,
         Status
       FROM dbo.JobSetupVerification
       WHERE IsMasterTemplate = 0
@@ -944,12 +952,35 @@ const getAdminJobSetupRecords = async (req, res) => {
       lineCode: r.OperationNo || "-",
       machineNo: r.PartNo || "-",
       partName: r.PartName || "-",
+      partNo: r.PartNo || "",
       operationNo: r.OperationNo || "",
       operationDescription: r.OperationDescription || "",
+      reportDate: r.ReportDate,
       shift: r.Shift || "",
       setterName: r.SetterName || "",
+      reasonForSetup: r.ReasonForSetup || "",
+      settingStartedAt: r.SettingStartedAt || "",
+      inspectionTimeStage: r.InspectionTimeStage || "",
+      settingFinishedAt: r.SettingFinishedAt || "",
       settingTime: r.SettingTime || "",
+      inspectionTimeMetrology: r.InspectionTimeMetrology || "",
       totalTime: r.TotalTime || "",
+      runningItem: r.RunningItem || "",
+      runningMachineNo: r.RunningMachineNo || "",
+      runningFixtureNo: r.RunningFixtureNo || "",
+      runningOperationChange: r.RunningOperationChange || "",
+      runningSignificantBreakdown: r.RunningSignificantBreakdown || "",
+      runningMcNo: r.RunningMcNo || "",
+      runningDetail: r.RunningDetail || "",
+      changeToItem: r.ChangeToItem || "",
+      changeToMachineNo: r.ChangeToMachineNo || "",
+      changeToFixtureNo: r.ChangeToFixtureNo || "",
+      changeToOperationChange: r.ChangeToOperationChange || "",
+      changeToSignificantBreakdown: r.ChangeToSignificantBreakdown || "",
+      inspectionRows: safeParse(r.ActualInspectionData, []),
+      assignedQc: r.AssignedQc || "",
+      assignedHofInspection: r.AssignedHofInspection || "",
+      assignedHofProduction: r.AssignedHofProduction || "",
       signInspector: r.Sign_Inspector || "",
       signShiftIncharge: r.Sign_ShiftIncharge || "",
       signHofInspection: r.Sign_HofInspection || "",
@@ -966,60 +997,107 @@ const getAdminJobSetupRecords = async (req, res) => {
 };
 
 // ============================================================
-// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ADMIN: UPDATE FULL RECORD FROM FORM EDITOR
 // ============================================================
 const updateAdminJobSetupRecord = async (req, res) => {
   try {
-    const {
-      id,
-      operationDescription,
-      shift,
-      setterName,
-      settingTime,
-      totalTime,
-      signInspector,
-      signShiftIncharge,
-      signHofInspection,
-      signHofProduction,
-      status,
-    } = req.body;
-
+    const b = req.body || {};
+    const id = parseInt(b.id, 10);
     if (!id) return res.status(400).json({ error: "Record id is required" });
+    if (!b.partName || !String(b.partName).trim()) {
+      return res.status(400).json({ error: "partName is required" });
+    }
+    const reportDate = String(b.reportDate || "").split("T")[0];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
+      return res.status(400).json({ error: "Valid report date is required" });
+    }
 
+    let rowsJson = null;
+    if (Array.isArray(b.inspectionRows)) {
+      const cleaned = b.inspectionRows.map((r, idx) => ({
+        ...r,
+        pageNo: toPageNo(r.pageNo),
+        slNo: Number(r.slNo) || idx + 1,
+        controlName: String(r.controlName || ""),
+        specification: String(r.specification || ""),
+        image: typeof r.image === "string" ? r.image : "",
+        LH1: r.LH1 ?? "", RH1: r.RH1 ?? "",
+        LH2: r.LH2 ?? "", RH2: r.RH2 ?? "",
+        LH3: r.LH3 ?? "", RH3: r.RH3 ?? "",
+        status: r.status || "OK",
+        remarks: r.remarks ?? "",
+      }));
+      rowsJson = JSON.stringify(cleaned);
+    }
+
+    const s = (v) => String(v ?? "");
     const request = new sql.Request();
-    request.input("id", sql.Int, parseInt(id, 10));
-    request.input("OperationDescription", sql.NVarChar(1000), operationDescription || "");
-    request.input("Shift", sql.NVarChar(50), shift || "");
-    request.input("SetterName", sql.NVarChar(255), setterName || "");
-    request.input("SettingTime", sql.NVarChar(50), settingTime || "");
-    request.input("TotalTime", sql.NVarChar(50), totalTime || "");
-    request.input("Sign_Inspector", sql.NVarChar(100), signInspector || "");
-    request.input("Sign_ShiftIncharge", sql.NVarChar(100), signShiftIncharge || "");
-    request.input("Sign_HofInspection", sql.NVarChar(100), signHofInspection || "");
-    request.input("Sign_HofProduction", sql.NVarChar(100), signHofProduction || "");
-    request.input("Status", sql.NVarChar(50), status || "Submitted");
+    request.input("id", sql.Int, id);
+    request.input("partName", sql.NVarChar(255), s(b.partName).trim());
+    request.input("partNo", sql.NVarChar(100), s(b.partNo));
+    request.input("operationNo", sql.NVarChar(100), s(b.operationNo));
+    request.input("operationDescription", sql.NVarChar(1000), s(b.operationDescription));
+    request.input("reportDate", sql.Date, reportDate);
+    request.input("shift", sql.NVarChar(50), s(b.shift));
+    request.input("setterName", sql.NVarChar(255), s(b.setterName));
+    request.input("reasonForSetup", sql.NVarChar(1000), s(b.reasonForSetup));
+    request.input("settingStartedAt", sql.NVarChar(100), s(b.settingStartedAt));
+    request.input("inspectionTimeStage", sql.NVarChar(100), s(b.inspectionTimeStage));
+    request.input("settingFinishedAt", sql.NVarChar(100), s(b.settingFinishedAt));
+    request.input("settingTime", sql.NVarChar(50), s(b.settingTime));
+    request.input("inspectionTimeMetrology", sql.NVarChar(100), s(b.inspectionTimeMetrology));
+    request.input("totalTime", sql.NVarChar(50), s(b.totalTime));
+    request.input("runningItem", sql.NVarChar(255), s(b.runningItem));
+    request.input("runningMachineNo", sql.NVarChar(100), s(b.runningMachineNo));
+    request.input("runningFixtureNo", sql.NVarChar(100), s(b.runningFixtureNo));
+    request.input("runningOperationChange", sql.NVarChar(255), s(b.runningOperationChange));
+    request.input("runningSignificantBreakdown", sql.NVarChar(255), s(b.runningSignificantBreakdown));
+    request.input("runningMcNo", sql.NVarChar(100), s(b.runningMcNo));
+    request.input("runningDetail", sql.NVarChar(1000), s(b.runningDetail));
+    request.input("changeToItem", sql.NVarChar(255), s(b.changeToItem));
+    request.input("changeToMachineNo", sql.NVarChar(100), s(b.changeToMachineNo));
+    request.input("changeToFixtureNo", sql.NVarChar(100), s(b.changeToFixtureNo));
+    request.input("changeToOperationChange", sql.NVarChar(255), s(b.changeToOperationChange));
+    request.input("changeToSignificantBreakdown", sql.NVarChar(255), s(b.changeToSignificantBreakdown));
+    request.input("actualInspectionData", sql.NVarChar(sql.MAX), rowsJson);
+    request.input("signInspector", sql.NVarChar(100), s(b.signInspector));
+    request.input("signShiftIncharge", sql.NVarChar(100), s(b.signShiftIncharge));
+    request.input("signHofInspection", sql.NVarChar(100), s(b.signHofInspection));
+    request.input("signHofProduction", sql.NVarChar(100), s(b.signHofProduction));
+    request.input("assignedQc", sql.NVarChar(100), s(b.assignedQc).trim());
+    request.input("assignedHofInspection", sql.NVarChar(100), s(b.assignedHofInspection).trim());
+    request.input("assignedHofProduction", sql.NVarChar(100), s(b.assignedHofProduction).trim());
+    request.input("status", sql.NVarChar(50), s(b.status) || "Submitted");
 
     const result = await request.query(`
       UPDATE dbo.JobSetupVerification
       SET
-        OperationDescription = @OperationDescription,
-        Shift = @Shift,
-        SetterName = @SetterName,
-        SettingTime = @SettingTime,
-        TotalTime = @TotalTime,
-        Sign_Inspector = @Sign_Inspector,
-        Sign_ShiftIncharge = @Sign_ShiftIncharge,
-        Sign_HofInspection = @Sign_HofInspection,
-        Sign_HofProduction = @Sign_HofProduction,
-        Status = @Status,
+        PartName = @partName, PartNo = @partNo, OperationNo = @operationNo,
+        OperationDescription = @operationDescription, ReportDate = @reportDate,
+        Shift = @shift, SetterName = @setterName, ReasonForSetup = @reasonForSetup,
+        SettingStartedAt = @settingStartedAt, InspectionTimeStage = @inspectionTimeStage,
+        SettingFinishedAt = @settingFinishedAt, SettingTime = @settingTime,
+        InspectionTimeMetrology = @inspectionTimeMetrology, TotalTime = @totalTime,
+        RunningItem = @runningItem, RunningMachineNo = @runningMachineNo,
+        RunningFixtureNo = @runningFixtureNo, RunningOperationChange = @runningOperationChange,
+        RunningSignificantBreakdown = @runningSignificantBreakdown, RunningMcNo = @runningMcNo,
+        RunningDetail = @runningDetail,
+        ChangeToItem = @changeToItem, ChangeToMachineNo = @changeToMachineNo,
+        ChangeToFixtureNo = @changeToFixtureNo, ChangeToOperationChange = @changeToOperationChange,
+        ChangeToSignificantBreakdown = @changeToSignificantBreakdown,
+        ActualInspectionData = COALESCE(@actualInspectionData, ActualInspectionData),
+        Sign_Inspector = @signInspector, Sign_ShiftIncharge = @signShiftIncharge,
+        Sign_HofInspection = @signHofInspection, Sign_HofProduction = @signHofProduction,
+        AssignedQc = @assignedQc, AssignedHofInspection = @assignedHofInspection,
+        AssignedHofProduction = @assignedHofProduction,
+        Status = @status,
         UpdatedAt = GETDATE()
-      WHERE Id = @id
+      WHERE Id = @id AND IsMasterTemplate = 0
     `);
 
     if (!result.rowsAffected[0]) {
       return res.status(404).json({ error: "Record not found" });
     }
-
     return res.status(200).json({ message: "Job Setup Verification updated successfully" });
   } catch (err) {
     console.error("Error updating job setup record:", err);

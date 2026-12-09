@@ -497,7 +497,7 @@ const generateJigFixtureReport = async (req, res) => {
     }
 };
 // ============================================================
-// ADMIN: GET RECORDS FOR FORM EDITOR
+// ADMIN: GET FULL RECORDS FOR FORM EDITOR
 // ============================================================
 const getAdminJigFixtureRecords = async (req, res) => {
   try {
@@ -516,8 +516,10 @@ const getAdminJigFixtureRecords = async (req, res) => {
         id, machineShop, lineCode, departmentSection,
         FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
         jfWhdReferenceNo, shiftTime, natureOfProblem, receivedBy,
-        actionIntimatedBy, actionTakenDetails, toolingObservation,
-        actionTakenBy, timeLost, correctiveActionFeedback, feedbackGivenBy,
+        actionIntimatedBy, actionTakenDetails, toolingObservation, actionTakenBy,
+        FORMAT(workStartedAt, 'yyyy-MM-ddTHH:mm') AS workStartedAt,
+        FORMAT(workCompletedAt, 'yyyy-MM-ddTHH:mm') AS workCompletedAt,
+        timeLost, correctiveActionFeedback, feedbackGivenBy,
         reasonForUndueDelay, workAndSparesDetails, mexMydouJf,
         preventiveAction, shiftInchargeSignature
       FROM JigFixtureIssueIntimation
@@ -527,10 +529,28 @@ const getAdminJigFixtureRecords = async (req, res) => {
       ORDER BY id DESC
     `);
 
-    const records = (result.recordset || []).map((r) => ({
+    const rows = result.recordset || [];
+    let stock = [];
+    let checks = [];
+    const idList = rows.map((r) => parseInt(r.id, 10)).filter(Number.isFinite).join(',');
+    if (idList) {
+      stock = (await new sql.Request().query(`
+        SELECT issueId, tableNo, slNo, stockCardNo, qty, sign
+        FROM JigFixtureStockCard WHERE issueId IN (${idList})
+        ORDER BY tableNo ASC, slNo ASC
+      `)).recordset || [];
+      checks = (await new sql.Request().query(`
+        SELECT issueId, slNo, checklistItem, status
+        FROM JigFixtureChecklist WHERE issueId IN (${idList})
+        ORDER BY slNo ASC
+      `)).recordset || [];
+    }
+
+    const records = rows.map((r) => ({
       key: r.id,
       id: r.id,
       checklistDate: r.reportDate,
+      reportDate: r.reportDate,
       lineCode: r.lineCode || '',
       machineNo: r.lineCode || '-',
       partName: r.departmentSection || '-',
@@ -543,6 +563,8 @@ const getAdminJigFixtureRecords = async (req, res) => {
       actionTakenDetails: r.actionTakenDetails || '',
       toolingObservation: r.toolingObservation || '',
       actionTakenBy: r.actionTakenBy || '',
+      workStartedAt: r.workStartedAt || '',
+      workCompletedAt: r.workCompletedAt || '',
       timeLost: r.timeLost || '',
       correctiveActionFeedback: r.correctiveActionFeedback || '',
       feedbackGivenBy: r.feedbackGivenBy || '',
@@ -551,6 +573,15 @@ const getAdminJigFixtureRecords = async (req, res) => {
       mexMydouJf: r.mexMydouJf || '',
       preventiveAction: r.preventiveAction || '',
       shiftInchargeSignature: r.shiftInchargeSignature || '',
+      stockCards: stock
+        .filter((s) => s.issueId === r.id)
+        .map((s) => ({
+          tableNo: s.tableNo, slNo: s.slNo,
+          stockCardNo: s.stockCardNo || '', qty: s.qty || '', sign: s.sign || '',
+        })),
+      checklist: checks
+        .filter((c) => c.issueId === r.id)
+        .map((c) => ({ slNo: c.slNo, checklistItem: c.checklistItem || '', status: c.status || '' })),
       items: [],
     }));
 
@@ -562,57 +593,51 @@ const getAdminJigFixtureRecords = async (req, res) => {
 };
 
 // ============================================================
-// ADMIN: UPDATE RECORD FROM FORM EDITOR
+// ADMIN: UPDATE FULL RECORD FROM FORM EDITOR
 // ============================================================
 const updateAdminJigFixtureRecord = async (req, res) => {
+  const b = req.body || {};
+  const id = parseInt(b.id, 10);
+  if (!id) return res.status(400).json({ error: 'Record id is required' });
+
+  const reportDate = b.reportDate ? String(b.reportDate).split('T')[0] : null;
+  if (!reportDate) return res.status(400).json({ error: 'Report date is required' });
+
+  let transaction;
   try {
-    const {
-      id,
-      departmentSection,
-      jfWhdReferenceNo,
-      shiftTime,
-      natureOfProblem,
-      receivedBy,
-      actionIntimatedBy,
-      actionTakenDetails,
-      toolingObservation,
-      actionTakenBy,
-      timeLost,
-      correctiveActionFeedback,
-      feedbackGivenBy,
-      reasonForUndueDelay,
-      workAndSparesDetails,
-      mexMydouJf,
-      preventiveAction,
-      shiftInchargeSignature,
-    } = req.body;
+    transaction = new sql.Transaction();
+    await transaction.begin();
 
-    if (!id) return res.status(400).json({ error: 'Record id is required' });
-
-    const request = new sql.Request();
-    request.input('id', sql.Int, parseInt(id, 10));
-    request.input('departmentSection', sql.NVarChar(200), departmentSection || '');
-    request.input('jfWhdReferenceNo', sql.NVarChar(100), jfWhdReferenceNo || '');
-    request.input('shiftTime', sql.NVarChar(100), shiftTime || '');
-    request.input('natureOfProblem', sql.NVarChar(sql.MAX), natureOfProblem || '');
-    request.input('receivedBy', sql.NVarChar(200), receivedBy || '');
-    request.input('actionIntimatedBy', sql.NVarChar(200), actionIntimatedBy || '');
-    request.input('actionTakenDetails', sql.NVarChar(sql.MAX), actionTakenDetails || '');
-    request.input('toolingObservation', sql.NVarChar(sql.MAX), toolingObservation || '');
-    request.input('actionTakenBy', sql.NVarChar(200), actionTakenBy || '');
-    request.input('timeLost', sql.NVarChar(100), timeLost || '');
-    request.input('correctiveActionFeedback', sql.NVarChar(sql.MAX), correctiveActionFeedback || '');
-    request.input('feedbackGivenBy', sql.NVarChar(200), feedbackGivenBy || '');
-    request.input('reasonForUndueDelay', sql.NVarChar(sql.MAX), reasonForUndueDelay || '');
-    request.input('workAndSparesDetails', sql.NVarChar(sql.MAX), workAndSparesDetails || '');
-    request.input('mexMydouJf', sql.NVarChar(200), mexMydouJf || '');
-    request.input('preventiveAction', sql.NVarChar(sql.MAX), preventiveAction || '');
-    request.input('shiftInchargeSignature', sql.NVarChar(100), shiftInchargeSignature || '');
+    const request = transaction.request();
+    request.input('id', sql.Int, id);
+    request.input('lineCode', sql.NVarChar(100), b.lineCode || null);
+    request.input('departmentSection', sql.NVarChar(200), b.departmentSection || null);
+    request.input('reportDate', sql.Date, reportDate);
+    request.input('jfWhdReferenceNo', sql.NVarChar(100), b.jfWhdReferenceNo || null);
+    request.input('shiftTime', sql.NVarChar(100), b.shiftTime || null);
+    request.input('natureOfProblem', sql.NVarChar(sql.MAX), b.natureOfProblem || null);
+    request.input('receivedBy', sql.NVarChar(200), b.receivedBy || null);
+    request.input('actionIntimatedBy', sql.NVarChar(200), b.actionIntimatedBy || null);
+    request.input('actionTakenDetails', sql.NVarChar(sql.MAX), b.actionTakenDetails || null);
+    request.input('toolingObservation', sql.NVarChar(sql.MAX), b.toolingObservation || null);
+    request.input('actionTakenBy', sql.NVarChar(200), b.actionTakenBy || null);
+    request.input('workStartedAt', sql.DateTime, b.workStartedAt || null);
+    request.input('workCompletedAt', sql.DateTime, b.workCompletedAt || null);
+    request.input('timeLost', sql.NVarChar(100), b.timeLost || null);
+    request.input('correctiveActionFeedback', sql.NVarChar(sql.MAX), b.correctiveActionFeedback || null);
+    request.input('feedbackGivenBy', sql.NVarChar(200), b.feedbackGivenBy || null);
+    request.input('reasonForUndueDelay', sql.NVarChar(sql.MAX), b.reasonForUndueDelay || null);
+    request.input('workAndSparesDetails', sql.NVarChar(sql.MAX), b.workAndSparesDetails || null);
+    request.input('mexMydouJf', sql.NVarChar(200), b.mexMydouJf || null);
+    request.input('preventiveAction', sql.NVarChar(sql.MAX), b.preventiveAction || null);
+    request.input('shiftInchargeSignature', sql.NVarChar(100), b.shiftInchargeSignature || '');
 
     const result = await request.query(`
       UPDATE JigFixtureIssueIntimation
       SET
+        lineCode = @lineCode,
         departmentSection = @departmentSection,
+        reportDate = @reportDate,
         jfWhdReferenceNo = @jfWhdReferenceNo,
         shiftTime = @shiftTime,
         natureOfProblem = @natureOfProblem,
@@ -621,6 +646,8 @@ const updateAdminJigFixtureRecord = async (req, res) => {
         actionTakenDetails = @actionTakenDetails,
         toolingObservation = @toolingObservation,
         actionTakenBy = @actionTakenBy,
+        workStartedAt = @workStartedAt,
+        workCompletedAt = @workCompletedAt,
         timeLost = @timeLost,
         correctiveActionFeedback = @correctiveActionFeedback,
         feedbackGivenBy = @feedbackGivenBy,
@@ -633,11 +660,51 @@ const updateAdminJigFixtureRecord = async (req, res) => {
     `);
 
     if (!result.rowsAffected[0]) {
+      await transaction.rollback();
+      transaction = null;
       return res.status(404).json({ error: 'Record not found' });
     }
 
+    if (Array.isArray(b.stockCards)) {
+      await transaction.request().input('issueId', sql.Int, id)
+        .query(`DELETE FROM JigFixtureStockCard WHERE issueId = @issueId`);
+      for (let i = 0; i < b.stockCards.length; i++) {
+        const card = b.stockCards[i] || {};
+        await transaction.request()
+          .input('issueId', sql.Int, id)
+          .input('tableNo', sql.Int, parseInt(card.tableNo, 10) || 1)
+          .input('slNo', sql.Int, parseInt(card.slNo, 10) || i + 1)
+          .input('stockCardNo', sql.NVarChar(100), card.stockCardNo || null)
+          .input('qty', sql.NVarChar(50), card.qty || null)
+          .input('sign', sql.NVarChar(100), card.sign || null)
+          .query(`
+            INSERT INTO JigFixtureStockCard (issueId, tableNo, slNo, stockCardNo, qty, sign)
+            VALUES (@issueId, @tableNo, @slNo, @stockCardNo, @qty, @sign)
+          `);
+      }
+    }
+
+    if (Array.isArray(b.checklist)) {
+      await transaction.request().input('issueId', sql.Int, id)
+        .query(`DELETE FROM JigFixtureChecklist WHERE issueId = @issueId`);
+      for (let i = 0; i < b.checklist.length; i++) {
+        const item = b.checklist[i] || {};
+        await transaction.request()
+          .input('issueId', sql.Int, id)
+          .input('slNo', sql.Int, parseInt(item.slNo, 10) || i + 1)
+          .input('checklistItem', sql.NVarChar(255), item.checklistItem || '')
+          .input('status', sql.NVarChar(50), item.status || null)
+          .query(`
+            INSERT INTO JigFixtureChecklist (issueId, slNo, checklistItem, status)
+            VALUES (@issueId, @slNo, @checklistItem, @status)
+          `);
+      }
+    }
+
+    await transaction.commit();
     return res.status(200).json({ message: 'Jig & Fixture record updated successfully' });
   } catch (err) {
+    if (transaction) try { await transaction.rollback(); } catch (e) {}
     console.error('Error updating jig fixture record:', err);
     return res.status(500).json({ error: 'Failed to update jig fixture record' });
   }

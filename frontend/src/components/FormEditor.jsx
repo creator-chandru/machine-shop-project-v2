@@ -344,6 +344,7 @@ const buildRecordPdfParams = (formId, rec, shopId) => {
   }
   return q;
 };
+const EMP_PDF_FORM_ID = "operator-observation-plan";
 const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const API_BASE = process.env.REACT_APP_API_URL || "";
 
@@ -352,7 +353,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const [pdfFromDate, setPdfFromDate] = useState("");
   const [pdfToDate, setPdfToDate] = useState("");
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-
+    const [pdfEmpNo, setPdfEmpNo] = useState("");
+  const [empOptions, setEmpOptions] = useState([]);
   // Active form for Edit modal
   const [activeEditForm, setActiveEditForm] = useState(null);
   const [filterDate, setFilterDate] = useState("");
@@ -368,8 +370,62 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   // PDF DOWNLOAD
   // ============================================================
+    const loadEmpOptions = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(
+        `${API_BASE}/api/operator-observation-plan/employee-options?machineShop=${shopId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setEmpOptions((data.employeeNumbers || []).map((e) => e.empNo));
+    } catch (e) {
+      setEmpOptions([]);
+    }
+  };
+
+  const handleDownloadEmployeePdf = async () => {
+    const empNo = pdfEmpNo.trim();
+    if (!empNo) {
+      triggerToast("Please enter or select an Employee Number.", "error");
+      return;
+    }
+    setIsDownloadingPdf(true);
+    try {
+      const token = localStorage.getItem("token");
+      const params = new URLSearchParams({ empNo, shopId: String(shopId) });
+      const res = await fetch(
+        `${API_BASE}${activePdfForm.reportEndpoint}?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.status === 404) throw new Error("No records found for this Employee Number.");
+      if (!res.ok) throw new Error("Failed to download PDF report.");
+
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = `OperatorObservationPlan_Shop${shopId}_${empNo}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+      setActivePdfForm(null);
+      setPdfEmpNo("");
+      triggerToast("PDF downloaded successfully!", "success");
+    } catch (err) {
+      triggerToast(err.message || "Failed to generate PDF.", "error");
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
   const handleDownloadPdfRange = async () => {
     if (!activePdfForm) return;
+        if (activePdfForm.id === EMP_PDF_FORM_ID) {
+      return handleDownloadEmployeePdf();
+    }
     if (!pdfFromDate || !pdfToDate) {
       triggerToast("Please select both From Date and To Date.", "error");
       return;
@@ -451,7 +507,11 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   };
 
   const handleCardPdfClick = (form) => {
-    if (RECORD_PDF_FORMS.includes(form.id)) {
+    if (form.id === EMP_PDF_FORM_ID) {
+      setPdfEmpNo("");
+      loadEmpOptions();
+      setActivePdfForm(form);
+    } else if (RECORD_PDF_FORMS.includes(form.id)) {
       openEditModal(form);
       triggerToast("Select the date, load records, then use the PDF button on a row.", "success");
     } else {
@@ -947,30 +1007,56 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
               </button>
             </div>
 
-            <div className="space-y-4 mb-6">
-              <div>
-                <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
-                  From Date
-                </label>
-                <input
-                  type="date"
-                  className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
-                  value={pdfFromDate}
-                  onChange={(e) => setPdfFromDate(e.target.value)}
-                />
+                       {activePdfForm.id === EMP_PDF_FORM_ID ? (
+              <div className="space-y-4 mb-6">
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                    Employee Number
+                  </label>
+                  <input
+                    type="text"
+                    list="obs-plan-emp-options"
+                    placeholder="Type or select Emp No"
+                    className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
+                    value={pdfEmpNo}
+                    onChange={(e) => setPdfEmpNo(e.target.value)}
+                  />
+                  <datalist id="obs-plan-emp-options">
+                    {empOptions.map((emp) => (
+                      <option key={emp} value={emp} />
+                    ))}
+                  </datalist>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    The PDF contains all observation plans for this employee.
+                  </p>
+                </div>
               </div>
-              <div>
-                <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
-                  To Date
-                </label>
-                <input
-                  type="date"
-                  className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
-                  value={pdfToDate}
-                  onChange={(e) => setPdfToDate(e.target.value)}
-                />
+            ) : (
+              <div className="space-y-4 mb-6">
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                    From Date
+                  </label>
+                  <input
+                    type="date"
+                    className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
+                    value={pdfFromDate}
+                    onChange={(e) => setPdfFromDate(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                    To Date
+                  </label>
+                  <input
+                    type="date"
+                    className="w-full border border-gray-300 p-2.5 rounded focus:outline-none focus:ring-1 focus:ring-orange-500 text-sm font-semibold bg-white"
+                    value={pdfToDate}
+                    onChange={(e) => setPdfToDate(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex justify-end gap-3 pt-2">
               <button

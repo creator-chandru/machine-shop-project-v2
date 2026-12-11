@@ -529,17 +529,22 @@ const removeEmployeeNumberOption = async (req, res) => {
     });
   }
 };
+
 // 6. ADMIN: GET RECORDS FOR FORM EDITOR
 const getAdminObservationPlanRecords = async (req, res) => {
   try {
-    const { shopId, date } = req.query;
-    if (!shopId || !date) {
-      return res.status(400).json({ error: 'shopId and date are required' });
+    const { shopId, date, empNo } = req.query;
+    if (!shopId || !date || !empNo || !String(empNo).trim()) {
+      return res.status(400).json({ error: 'shopId, date, and empNo are required' });
     }
+
+    const cleanDate = String(date).split('T')[0];
+    const cleanEmpNo = String(empNo).trim();
 
     const request = new sql.Request();
     request.input('machineShop', sql.Int, parseInt(shopId, 10));
-    request.input('planDate', sql.Date, String(date).split('T')[0]);
+    request.input('planDate', sql.NVarChar(50), cleanDate);
+    request.input('empNo', sql.NVarChar(50), cleanEmpNo);
 
     const result = await request.query(`
       SELECT
@@ -551,7 +556,14 @@ const getAdminObservationPlanRecords = async (req, res) => {
         shiftInchargeSignature
       FROM OperatorObservationPlan
       WHERE machineShop = @machineShop
-        AND CONVERT(date, planDateTime) = @planDate
+        AND empNo = @empNo
+        AND EXISTS (
+          SELECT 1
+          FROM OperatorObservationPlan p2
+          WHERE p2.machineShop = OperatorObservationPlan.machineShop
+            AND p2.empNo = OperatorObservationPlan.empNo
+            AND CONVERT(date, p2.planDateTime) = CONVERT(date, @planDate)
+        )
       ORDER BY empNo ASC, planNo ASC
     `);
 
@@ -563,7 +575,7 @@ const getAdminObservationPlanRecords = async (req, res) => {
           empNo: r.empNo,
           empName: r.empName || '',
           doj: r.doj || '',
-          checklistDate: String(date).split('T')[0],
+          checklistDate: cleanDate,
           lineCode: '-',
           machineNo: r.empNo,
           partName: r.empName || '-',
@@ -582,29 +594,35 @@ const getAdminObservationPlanRecords = async (req, res) => {
     return res.status(200).json(Array.from(grouped.values()));
   } catch (err) {
     console.error('Error fetching admin observation plan records:', err);
-    return res.status(500).json({ error: 'Failed to fetch observation plan records' });
+    return res.status(500).json({ error: err.message || 'Failed to fetch observation plan records' });
   }
 };
 
 // 7. ADMIN: UPDATE RECORD FROM FORM EDITOR
 const updateAdminObservationPlanRecord = async (req, res) => {
-  const { empName, shiftInchargeSignature, items } = req.body;
-  let transaction;
+  const { empName, shiftInchargeSignature, items } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'No observation plan items provided to update' });
+  }
 
+  let transaction;
   try {
     transaction = new sql.Transaction();
     await transaction.begin();
 
-    for (const item of items || []) {
+    for (const item of items) {
+      const itemId = parseInt(item?.id, 10);
+      if (!itemId) continue;
+
       const planDateTime = toSqlDateTime(item.planDateTime);
       const actual = normalizeActual(item.actualStatus);
 
       await new sql.Request(transaction)
-        .input('id', sql.Int, parseInt(item.id, 10))
-        .input('empName', sql.NVarChar(100), empName || '')
+        .input('id', sql.Int, itemId)
+        .input('empName', sql.NVarChar(100), String(empName || '').trim())
         .input('planDateTime', sql.VarChar(25), planDateTime)
         .input('actualStatus', sql.NVarChar(20), actual)
-        .input('signature', sql.NVarChar(100), String(shiftInchargeSignature || ''))
+        .input('signature', sql.NVarChar(100), String(shiftInchargeSignature || '').trim())
         .query(`
           UPDATE OperatorObservationPlan
           SET
@@ -622,7 +640,7 @@ const updateAdminObservationPlanRecord = async (req, res) => {
   } catch (err) {
     if (transaction) try { await transaction.rollback(); } catch (_) {}
     console.error('Error updating admin observation plan record:', err);
-    return res.status(500).json({ error: 'Failed to update observation plan record' });
+    return res.status(500).json({ error: err.message || 'Failed to update observation plan record' });
   }
 };
 

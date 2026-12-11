@@ -499,6 +499,9 @@ const generateJigFixtureReport = async (req, res) => {
 // ============================================================
 // ADMIN: GET FULL RECORDS FOR FORM EDITOR
 // ============================================================
+// ============================================================
+// ADMIN: GET FULL RECORDS FOR FORM EDITOR
+// ============================================================
 const getAdminJigFixtureRecords = async (req, res) => {
   try {
     const { shopId, date, lineCode } = req.query;
@@ -506,10 +509,13 @@ const getAdminJigFixtureRecords = async (req, res) => {
       return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
     }
 
+    const cleanDate = String(date).split('T')[0];
+    const cleanLineCode = String(lineCode).trim();
+
     const request = new sql.Request();
     request.input('machineShop', sql.Int, parseInt(shopId, 10));
-    request.input('reportDate', sql.Date, String(date).split('T')[0]);
-    request.input('lineCode', sql.NVarChar(100), lineCode);
+    request.input('reportDate', sql.NVarChar(50), cleanDate);
+    request.input('lineCode', sql.NVarChar(100), cleanLineCode);
 
     const result = await request.query(`
       SELECT
@@ -525,7 +531,10 @@ const getAdminJigFixtureRecords = async (req, res) => {
       FROM JigFixtureIssueIntimation
       WHERE machineShop = @machineShop
         AND CONVERT(date, reportDate) = CONVERT(date, @reportDate)
-        AND lineCode = @lineCode
+        AND (
+          LTRIM(RTRIM(ISNULL(lineCode, ''))) = @lineCode
+          OR (NULLIF(LTRIM(RTRIM(ISNULL(lineCode, ''))), '') IS NULL AND LTRIM(RTRIM(ISNULL(departmentSection, ''))) = @lineCode)
+        )
       ORDER BY id DESC
     `);
 
@@ -603,6 +612,12 @@ const updateAdminJigFixtureRecord = async (req, res) => {
   const reportDate = b.reportDate ? String(b.reportDate).split('T')[0] : null;
   if (!reportDate) return res.status(400).json({ error: 'Report date is required' });
 
+  const toSqlDateTimeStr = (v) => {
+    if (!v) return null;
+    const m = String(v).trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+    return m ? `${m[1]}T${m[2]}:00` : null;
+  };
+
   let transaction;
   try {
     transaction = new sql.Transaction();
@@ -612,7 +627,7 @@ const updateAdminJigFixtureRecord = async (req, res) => {
     request.input('id', sql.Int, id);
     request.input('lineCode', sql.NVarChar(100), b.lineCode || null);
     request.input('departmentSection', sql.NVarChar(200), b.departmentSection || null);
-    request.input('reportDate', sql.Date, reportDate);
+    request.input('reportDate', sql.NVarChar(50), reportDate);
     request.input('jfWhdReferenceNo', sql.NVarChar(100), b.jfWhdReferenceNo || null);
     request.input('shiftTime', sql.NVarChar(100), b.shiftTime || null);
     request.input('natureOfProblem', sql.NVarChar(sql.MAX), b.natureOfProblem || null);
@@ -621,8 +636,8 @@ const updateAdminJigFixtureRecord = async (req, res) => {
     request.input('actionTakenDetails', sql.NVarChar(sql.MAX), b.actionTakenDetails || null);
     request.input('toolingObservation', sql.NVarChar(sql.MAX), b.toolingObservation || null);
     request.input('actionTakenBy', sql.NVarChar(200), b.actionTakenBy || null);
-    request.input('workStartedAt', sql.DateTime, b.workStartedAt || null);
-    request.input('workCompletedAt', sql.DateTime, b.workCompletedAt || null);
+    request.input('workStartedAt', sql.NVarChar(50), toSqlDateTimeStr(b.workStartedAt));
+    request.input('workCompletedAt', sql.NVarChar(50), toSqlDateTimeStr(b.workCompletedAt));
     request.input('timeLost', sql.NVarChar(100), b.timeLost || null);
     request.input('correctiveActionFeedback', sql.NVarChar(sql.MAX), b.correctiveActionFeedback || null);
     request.input('feedbackGivenBy', sql.NVarChar(200), b.feedbackGivenBy || null);
@@ -637,7 +652,7 @@ const updateAdminJigFixtureRecord = async (req, res) => {
       SET
         lineCode = @lineCode,
         departmentSection = @departmentSection,
-        reportDate = @reportDate,
+        reportDate = CONVERT(date, @reportDate),
         jfWhdReferenceNo = @jfWhdReferenceNo,
         shiftTime = @shiftTime,
         natureOfProblem = @natureOfProblem,
@@ -646,8 +661,8 @@ const updateAdminJigFixtureRecord = async (req, res) => {
         actionTakenDetails = @actionTakenDetails,
         toolingObservation = @toolingObservation,
         actionTakenBy = @actionTakenBy,
-        workStartedAt = @workStartedAt,
-        workCompletedAt = @workCompletedAt,
+        workStartedAt = TRY_CONVERT(datetime, @workStartedAt, 126),
+        workCompletedAt = TRY_CONVERT(datetime, @workCompletedAt, 126),
         timeLost = @timeLost,
         correctiveActionFeedback = @correctiveActionFeedback,
         feedbackGivenBy = @feedbackGivenBy,

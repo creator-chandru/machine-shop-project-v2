@@ -181,7 +181,7 @@ const FORMS = [
     id: "operator-observation-plan",
     title: "Operator Observation Plan",
     code: "QF/07/MPD-14",
-    description: "Edit submitted operator observation plans by date.",
+    description: "Edit submitted operator observation plans by employee number and plan initiated date.",
     icon: CalendarCheck,
     reportEndpoint: "/api/operator-observation-plan/report",
     recordsEndpoint: "/api/operator-observation-plan/admin/records",
@@ -353,12 +353,13 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const [pdfFromDate, setPdfFromDate] = useState("");
   const [pdfToDate, setPdfToDate] = useState("");
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-    const [pdfEmpNo, setPdfEmpNo] = useState("");
+  const [pdfEmpNo, setPdfEmpNo] = useState("");
   const [empOptions, setEmpOptions] = useState([]);
   // Active form for Edit modal
   const [activeEditForm, setActiveEditForm] = useState(null);
   const [filterDate, setFilterDate] = useState("");
   const [filterLineCode, setFilterLineCode] = useState("");
+  const [filterEmpNo, setFilterEmpNo] = useState("");
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
   const [recordsList, setRecordsList] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -370,7 +371,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   // PDF DOWNLOAD
   // ============================================================
-    const loadEmpOptions = async () => {
+  const loadEmpOptions = async () => {
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(
@@ -423,7 +424,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   };
   const handleDownloadPdfRange = async () => {
     if (!activePdfForm) return;
-        if (activePdfForm.id === EMP_PDF_FORM_ID) {
+    if (activePdfForm.id === EMP_PDF_FORM_ID) {
       return handleDownloadEmployeePdf();
     }
     if (!pdfFromDate || !pdfToDate) {
@@ -523,6 +524,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   const handleLoadData = async () => {
     if (!activeEditForm) return;
+    const isObsPlan = activeEditForm.id === "operator-observation-plan";
     const needsLineCode = ![
       "operator-observation",
       "operator-observation-plan",
@@ -531,9 +533,15 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       "eight-d",
       "job-setup",
     ].includes(activeEditForm.id);
-    if (!filterDate || (needsLineCode && !filterLineCode)) {
+    if (
+      !filterDate ||
+      (needsLineCode && !filterLineCode) ||
+      (isObsPlan && !filterEmpNo.trim())
+    ) {
       triggerToast(
-        needsLineCode
+        isObsPlan
+          ? "Please select both Date of Plan Initiated and Employee Number."
+          : needsLineCode
           ? "Please select both Date and Line Code."
           : "Please select Date.",
         "error"
@@ -551,6 +559,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
         shopId: String(shopId),
         date: filterDate,
         ...(filterLineCode ? { lineCode: filterLineCode } : {}),
+        ...(isObsPlan ? { empNo: filterEmpNo.trim() } : {}),
       });
 
       const res = await fetch(
@@ -558,9 +567,12 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
         { headers: { Authorization: `Bearer ${token}` } }
       );
 
-      if (!res.ok) throw new Error("Failed to load records.");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || errData?.message || "Failed to load records.");
+      }
       const data = await res.json();
-      setRecordsList(data);
+      setRecordsList(Array.isArray(data) ? data : data.records || data.data || []);
     } catch (err) {
       triggerToast(err.message || "Error loading records.", "error");
       setRecordsList([]);
@@ -599,7 +611,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       const token = localStorage.getItem("token");
       let payload;
 
-        if (FULL_EDIT_FORMS.includes(activeEditForm.id)) {
+      if (FULL_EDIT_FORMS.includes(activeEditForm.id)) {
         payload = { ...selectedRecord };
       } else if (activeEditForm.id === "pre-operation") {
         payload = {
@@ -854,7 +866,10 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
         body: JSON.stringify(payload),
       });
 
-      if (!res.ok) throw new Error("Failed to update record.");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || errData?.message || "Failed to update record.");
+      }
 
       triggerToast("Record updated successfully!", "success");
       setSelectedRecord(null);
@@ -871,6 +886,10 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     setSelectedRecord(null);
     setRecordsList([]);
     setHasSearched(false);
+    setFilterEmpNo("");
+    if (form.id === EMP_PDF_FORM_ID) {
+      loadEmpOptions();
+    }
   };
 
   const closeEditModal = () => {
@@ -878,6 +897,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     setSelectedRecord(null);
     setRecordsList([]);
     setHasSearched(false);
+    setFilterEmpNo("");
   };
 
   const isPreOp = activeEditForm?.id === "pre-operation";
@@ -964,7 +984,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
               <div className="flex gap-3">
                 <button
                   type="button"
-                 onClick={() => handleCardPdfClick(form)}
+                  onClick={() => handleCardPdfClick(form)}
                   className="flex-1 flex items-center justify-center gap-2 bg-[#2d2d2d] hover:bg-gray-900 text-white border border-[#4a4a4a] py-2.5 px-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
                 >
                   <FileDown className="w-4 h-4 text-[#ff9100]" />
@@ -1007,7 +1027,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
               </button>
             </div>
 
-                       {activePdfForm.id === EMP_PDF_FORM_ID ? (
+            {activePdfForm.id === EMP_PDF_FORM_ID ? (
               <div className="space-y-4 mb-6">
                 <div>
                   <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
@@ -1115,6 +1135,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       : isFourM || isSignificantEvent || isToolChange || isBreakdown
                       ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
+                    : isObservationPlan
+                    ? "Select Date of Plan Initiated & Employee Number to load submitted records"
                     : hideLineCodeFilter
                     ? "Select Date to load submitted records"
                     : "Select Date & Line Code to load submitted records"}
@@ -1136,7 +1158,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200 items-end">
                     <div>
                       <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
-                        Date
+                        {isObservationPlan ? "Date of Plan Initiated" : "Date"}
                       </label>
                       <input
                         type="date"
@@ -1145,6 +1167,27 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                         className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
                       />
                     </div>
+
+                    {isObservationPlan && (
+                      <div>
+                        <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                          Employee Number
+                        </label>
+                        <input
+                          type="text"
+                          list="obs-plan-edit-emp-options"
+                          placeholder="Type or select Emp No"
+                          value={filterEmpNo}
+                          onChange={(e) => setFilterEmpNo(e.target.value)}
+                          className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
+                        />
+                        <datalist id="obs-plan-edit-emp-options">
+                          {empOptions.map((emp) => (
+                            <option key={emp} value={emp} />
+                          ))}
+                        </datalist>
+                      </div>
+                    )}
 
                     {!hideLineCodeFilter && (
                       <div>
@@ -1181,6 +1224,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                   {hasSearched && !isLoadingRecords && recordsList.length === 0 && (
                     <div className="text-center py-10 text-gray-500 font-semibold">
                       No submissions found for Date {filterDate}
+                      {isObservationPlan && ` and Emp No ${filterEmpNo}`}
                       {!hideLineCodeFilter && ` and Line ${filterLineCode}`}.
                     </div>
                   )}
@@ -1379,7 +1423,9 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 onClick={() => setSelectedRecord(rec)}
                                 className="hover:bg-orange-50 border-b cursor-pointer transition-colors"
                               >
-                                <td className="p-3 font-bold text-gray-900">{rec.machineNo}</td>
+                                <td className="p-3 font-bold text-gray-900">
+                                  {isJigFixture ? rec.lineCode || rec.machineNo || "-" : rec.machineNo}
+                                </td>
                                 {(isPreOp || isLevel1 || isSignificantEvent || isToolChange) && (
                                   <td className="p-3">{rec.opNo || "-"}</td>
                                 )}
@@ -1645,7 +1691,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                     </td>
                                   </>
                                 )}
-                                                                <td className="p-3 text-center whitespace-nowrap">
+                                <td className="p-3 text-center whitespace-nowrap">
                                   {RECORD_PDF_FORMS.includes(activeEditForm.id) && (
                                     <button
                                       type="button"
@@ -1725,7 +1771,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                     </div>
                   </div>
 
-                                    {/* Editable Header Fields */}
+                  {/* Editable Header Fields */}
                   {isEightD ? (
                     <EightDEditForm record={selectedRecord} setRecord={setSelectedRecord} />
                   ) : isJobSetup ? (

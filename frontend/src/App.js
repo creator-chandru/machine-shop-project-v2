@@ -15,6 +15,7 @@ import QC from "./pages/qc";
 import HofInspection from "./pages/HofInspection.jsx";// <-- Import new dashboard
 import Admin from "./pages/Admin";
 import ShiftManager from "./pages/ShiftManager.jsx";
+import QCSupervisor from "./pages/QCSupervisor.jsx";
 function App() {
   return (
     <BrowserRouter>
@@ -22,7 +23,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Login />} />
 
-          {/* Machine shop selection screen */}
+          {/* 2. Add "qcsupervisor" to /machine-shops allowedRoles */}
           <Route
             path="/machine-shops"
             element={
@@ -39,10 +40,21 @@ function App() {
                   "QC",
                   "qualitycontroller",
                   "hofinspection",
-                  "shiftmanager"
+                  "shiftmanager",
+                  "qcsupervisor" // <-- Add this
                 ]}
               >
                 <MachineShopDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* 3. Add the QC Supervisor Dashboard route */}
+          <Route
+            path="/qc-supervisor/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["qcsupervisor"]}>
+                <QCSupervisor />
               </ProtectedRoute>
             }
           />

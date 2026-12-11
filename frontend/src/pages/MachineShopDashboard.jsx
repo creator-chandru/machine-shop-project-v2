@@ -21,7 +21,8 @@ const MachineShopDashboard = () => {
     gm: "/gm",
     qc: "/qc",
     hofinspection: "/hof-inspection", // <-- Added mapping for HOF Inspection
-    shiftmanager: "/shiftmanager"
+    shiftmanager: "/shiftmanager",
+    qcsupervisor: "/qc-supervisor",
   };
 
   const machineShops = [

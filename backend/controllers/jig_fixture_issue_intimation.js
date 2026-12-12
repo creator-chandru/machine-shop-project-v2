@@ -499,23 +499,28 @@ const generateJigFixtureReport = async (req, res) => {
 // ============================================================
 // ADMIN: GET FULL RECORDS FOR FORM EDITOR
 // ============================================================
-// ============================================================
-// ADMIN: GET FULL RECORDS FOR FORM EDITOR
-// ============================================================
 const getAdminJigFixtureRecords = async (req, res) => {
   try {
-    const { shopId, date, lineCode } = req.query;
-    if (!shopId || !date || !lineCode) {
-      return res.status(400).json({ error: 'shopId, date, and lineCode are required' });
-    }
+    const { shopId, date, slNo } = req.query;
+    const cleanSlNo = slNo ? parseInt(slNo, 10) : null;
+    const cleanDate = date ? String(date).split('T')[0] : null;
 
-    const cleanDate = String(date).split('T')[0];
-    const cleanLineCode = String(lineCode).trim();
+    if (!shopId || (!cleanDate && !cleanSlNo)) {
+      return res.status(400).json({ error: 'shopId and either date or slNo are required' });
+    }
 
     const request = new sql.Request();
     request.input('machineShop', sql.Int, parseInt(shopId, 10));
-    request.input('reportDate', sql.NVarChar(50), cleanDate);
-    request.input('lineCode', sql.NVarChar(100), cleanLineCode);
+
+    let whereClause = 'WHERE machineShop = @machineShop';
+    if (cleanDate) {
+      request.input('reportDate', sql.NVarChar(50), cleanDate);
+      whereClause += ' AND CONVERT(date, reportDate) = CONVERT(date, @reportDate)';
+    }
+    if (cleanSlNo) {
+      request.input('slNo', sql.Int, cleanSlNo);
+      whereClause += ' AND id = @slNo';
+    }
 
     const result = await request.query(`
       SELECT
@@ -529,12 +534,7 @@ const getAdminJigFixtureRecords = async (req, res) => {
         reasonForUndueDelay, workAndSparesDetails, mexMydouJf,
         preventiveAction, shiftInchargeSignature
       FROM JigFixtureIssueIntimation
-      WHERE machineShop = @machineShop
-        AND CONVERT(date, reportDate) = CONVERT(date, @reportDate)
-        AND (
-          LTRIM(RTRIM(ISNULL(lineCode, ''))) = @lineCode
-          OR (NULLIF(LTRIM(RTRIM(ISNULL(lineCode, ''))), '') IS NULL AND LTRIM(RTRIM(ISNULL(departmentSection, ''))) = @lineCode)
-        )
+      ${whereClause}
       ORDER BY id DESC
     `);
 
@@ -558,6 +558,7 @@ const getAdminJigFixtureRecords = async (req, res) => {
     const records = rows.map((r) => ({
       key: r.id,
       id: r.id,
+      slNo: r.id,
       checklistDate: r.reportDate,
       reportDate: r.reportDate,
       lineCode: r.lineCode || '',

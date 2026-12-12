@@ -360,6 +360,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const [filterDate, setFilterDate] = useState("");
   const [filterLineCode, setFilterLineCode] = useState("");
   const [filterEmpNo, setFilterEmpNo] = useState("");
+   const [filterSlNo, setFilterSlNo] = useState("");
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
   const [recordsList, setRecordsList] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -522,24 +523,28 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   // ============================================================
   // LOAD SUBMISSIONS BY DATE & LINE CODE
   // ============================================================
-  const handleLoadData = async () => {
+   const handleLoadData = async () => {
     if (!activeEditForm) return;
     const isObsPlan = activeEditForm.id === "operator-observation-plan";
+    const isJig = activeEditForm.id === "jig-fixture";
     const needsLineCode = ![
       "operator-observation",
       "operator-observation-plan",
       "competency-evaluation",
       "corrective-action",
+      "jig-fixture",
       "eight-d",
       "job-setup",
     ].includes(activeEditForm.id);
     if (
-      !filterDate ||
+      (isJig ? !filterDate && !filterSlNo.trim() : !filterDate) ||
       (needsLineCode && !filterLineCode) ||
       (isObsPlan && !filterEmpNo.trim())
     ) {
       triggerToast(
-        isObsPlan
+        isJig
+          ? "Please enter Date or Sl No."
+          : isObsPlan
           ? "Please select both Date of Plan Initiated and Employee Number."
           : needsLineCode
           ? "Please select both Date and Line Code."
@@ -557,9 +562,10 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       const token = localStorage.getItem("token");
       const params = new URLSearchParams({
         shopId: String(shopId),
-        date: filterDate,
-        ...(filterLineCode ? { lineCode: filterLineCode } : {}),
+        ...(filterDate ? { date: filterDate } : {}),
+        ...(!hideLineCodeFilter && filterLineCode ? { lineCode: filterLineCode } : {}),
         ...(isObsPlan ? { empNo: filterEmpNo.trim() } : {}),
+        ...(isJig && filterSlNo.trim() ? { slNo: filterSlNo.trim() } : {}),
       });
 
       const res = await fetch(
@@ -580,7 +586,6 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
       setIsLoadingRecords(false);
     }
   };
-
   // ============================================================
   // EDIT & UPDATE RECORD
   // ============================================================
@@ -887,6 +892,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     setRecordsList([]);
     setHasSearched(false);
     setFilterEmpNo("");
+    setFilterSlNo("");
     if (form.id === EMP_PDF_FORM_ID) {
       loadEmpOptions();
     }
@@ -898,6 +904,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
     setRecordsList([]);
     setHasSearched(false);
     setFilterEmpNo("");
+    setFilterSlNo("");
   };
 
   const isPreOp = activeEditForm?.id === "pre-operation";
@@ -921,11 +928,12 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
   const isLpa = activeEditForm?.id === "lpa-bottom";
   const isRobotControls = activeEditForm?.id === "robot-controls";
   const isRobotManual = activeEditForm?.id === "robot-manual";
-  const hideLineCodeFilter =
+    const hideLineCodeFilter =
     isObservation ||
     isObservationPlan ||
     isCompetency ||
     isCorrectiveAction ||
+    isJigFixture ||
     isEightD ||
     isJobSetup;
 
@@ -1135,6 +1143,8 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       : isFourM || isSignificantEvent || isToolChange || isBreakdown
                       ? `Editing Machine: ${selectedRecord.machineNo} | Shift ${selectedRecord.shift} (${selectedRecord.checklistDate})`
                       : `Editing Machine: ${selectedRecord.machineNo} (${selectedRecord.checklistDate})`
+                    : isJigFixture
+                    ? "Select Date or enter Sl No to load submitted records"
                     : isObservationPlan
                     ? "Select Date of Plan Initiated & Employee Number to load submitted records"
                     : hideLineCodeFilter
@@ -1247,6 +1257,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 ? "Part No"
                                 : "Machine No"}
                             </th>
+                                                        {isJigFixture && <th className="p-3 border-b">Line Code</th>}
                             {(isPreOp || isLevel1 || isSignificantEvent || isToolChange) && (
                               <th className="p-3 border-b">OP No</th>
                             )}
@@ -1313,12 +1324,20 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <th className="p-3 border-b">HOD Sign</th>
                               </>
                             )}
-                            {isJigFixture && (
-                              <>
-                                <th className="p-3 border-b">Ref No</th>
-                                <th className="p-3 border-b">Shift Incharge</th>
-                              </>
-                            )}
+                                               {isJigFixture && (
+                      <div>
+                        <label className="font-bold text-gray-700 block mb-1 text-xs uppercase tracking-wider">
+                          Sl No
+                        </label>
+                        <input
+                          type="number"
+                          placeholder="Enter Sl No (optional if Date set)"
+                          value={filterSlNo}
+                          onChange={(e) => setFilterSlNo(e.target.value)}
+                          className="w-full border border-gray-300 p-2.5 rounded text-sm font-semibold bg-white"
+                        />
+                      </div>
+                    )}
                             {isEightD && (
                               <>
                                 <th className="p-3 border-b">Customer</th>
@@ -1426,6 +1445,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                 <td className="p-3 font-bold text-gray-900">
                                   {isJigFixture ? rec.lineCode || rec.machineNo || "-" : rec.machineNo}
                                 </td>
+                                                                {isJigFixture && <td className="p-3">{rec.lineCode || "-"}</td>}
                                 {(isPreOp || isLevel1 || isSignificantEvent || isToolChange) && (
                                   <td className="p-3">{rec.opNo || "-"}</td>
                                 )}

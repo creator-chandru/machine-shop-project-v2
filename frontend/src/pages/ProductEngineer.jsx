@@ -11,7 +11,6 @@ import {
   Clock,
   FileSpreadsheet,
   Users,
-  FileSearch,
   Building2,
   UserCheck,
   CheckCircle2,
@@ -51,7 +50,6 @@ const ProductEngineer = () => {
   const [pendingDailyProdReports, setPendingDailyProdReports] = useState([]);
   const [pendingSignificantReports, setPendingSignificantReports] = useState([]);
   const [pendingOperatorAllotments, setPendingOperatorAllotments] = useState([]);
-  const [pendingEightDReports, setPendingEightDReports] = useState([]);
   const [pendingLevel1Reports, setPendingLevel1Reports] = useState([]);
   const [pendingBreakdownReports, setPendingBreakdownReports] = useState([]);
   const [pendingCorrectiveActionReports, setPendingCorrectiveActionReports] = useState([]);
@@ -294,36 +292,6 @@ const ProductEngineer = () => {
   };
 
   // ============================================================
-  // FETCH PENDING 8D REPORTS
-  // ============================================================
-
-  const fetchPendingEightDReports = async () => {
-    try {
-      if (!currentPE) return;
-
-      const response = await fetch(
-        `${API_BASE}/8d-report/pe/${encodeURIComponent(
-          currentPE
-        )}?shopId=${currentShop}`,
-        {
-          headers: getAuthHeaders(),
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch 8D reports");
-      }
-
-      const data = await response.json();
-      setPendingEightDReports(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error("8D fetch error:", error);
-      setPendingEightDReports([]);
-      toast.error("Failed to load Pending 8D Reports.");
-    }
-  };
-
-  // ============================================================
   // FETCH PENDING LEVEL 1 MAINTENANCE REPORTS
   // ============================================================
 
@@ -411,7 +379,6 @@ const ProductEngineer = () => {
       fetchPendingDailyProdReports(),
       fetchPendingSignificantReports(),
       fetchPendingOperatorAllotments(),
-      fetchPendingEightDReports(),
       fetchPendingLevel1Reports(),
       fetchPendingBreakdownReports(),
       fetchPendingCorrectiveActionReports()
@@ -489,19 +456,6 @@ const ProductEngineer = () => {
         });
 
         apiUrl = `${API_BASE}/operator-allotment/report?` + params.toString();
-      }
-
-      // 8D REPORT
-      else if (type === "eightd") {
-        const params = new URLSearchParams({
-          shopId: String(report.machineShop || currentShop),
-          date: isoDate,
-          shift: report.shift || "1ST",
-          partNo: report.partNo || "",
-          customer: report.customer || "",
-        });
-
-        apiUrl = `${API_BASE}/8d-report/pdf?` + params.toString();
       }
 
       // LEVEL 1 MAINTENANCE
@@ -669,18 +623,6 @@ const ProductEngineer = () => {
         };
       }
 
-      // 8D REPORT
-      else if (reviewReportType === "eightd") {
-        endpoint = `${API_BASE}/8d-report/sign-pe`;
-        payload = {
-          partNo: selectedReport.partNo,
-          date: isoDate,
-          shift: selectedReport.shift || "1ST",
-          signature: currentPE,
-          peUsername: currentPE,
-        };
-      }
-
       // LEVEL 1 MAINTENANCE
       else if (reviewReportType === "level1maintenance") {
         endpoint = `${API_BASE}/level1-maintenance-checklist/pe/sign`;
@@ -749,8 +691,6 @@ const ProductEngineer = () => {
           ? "Significant Event Record verified and approved successfully!"
           : reviewReportType === "operatorallotment"
           ? "Operator Allotment Sheet verified and approved successfully!"
-          : reviewReportType === "eightd"
-          ? "8D Problem Solving Report verified and approved successfully!"
           : reviewReportType === "level1maintenance"
           ? "Level 1 Maintenance report verified and approved successfully!"
           : reviewReportType === "breakdown"
@@ -814,13 +754,6 @@ const ProductEngineer = () => {
       icon: Users,
       reports: pendingOperatorAllotments,
       color: "teal",
-    },
-    {
-      id: "eightd",
-      title: "8D Problem Solving Reports",
-      icon: FileSearch,
-      reports: pendingEightDReports,
-      color: "amber",
     },
     {
       id: "level1maintenance",
@@ -974,30 +907,6 @@ const ProductEngineer = () => {
           },
         ];
 
-      case "eightd":
-        return [
-          {
-            key: "date",
-            label: "Date",
-            render: (report) =>
-              formatDate(
-                report.reportDate || report.recordDate || report.date
-              ),
-          },
-          {
-            key: "partNo",
-            label: "Part No",
-          },
-          {
-            key: "customer",
-            label: "Customer",
-          },
-          {
-            key: "shift",
-            label: "Shift",
-          },
-        ];
-
       case "level1maintenance":
         return [
           {
@@ -1104,12 +1013,6 @@ const ProductEngineer = () => {
       button: "bg-teal-600 hover:bg-teal-700 shadow-teal-600/20",
       row: "hover:bg-teal-50/30",
     },
-    eightd: {
-      active: "bg-amber-500 text-white shadow-md",
-      badge: "bg-white text-amber-600",
-      button: "bg-amber-500 hover:bg-amber-600 shadow-amber-500/20",
-      row: "hover:bg-amber-50/30",
-    },
     level1maintenance: {
       active: "bg-indigo-600 text-white shadow-md",
       badge: "bg-white text-indigo-600",
@@ -1154,7 +1057,7 @@ const ProductEngineer = () => {
                 </span>
               </div>
               <p className="text-xs text-gray-500 font-medium">
-                Review and digitally verify pending operational records, sensor checksheets, maintenance, and 8D reports.
+                Review and digitally verify pending operational records, sensor checksheets, and maintenance.
               </p>
             </div>
 
@@ -1329,8 +1232,6 @@ const ProductEngineer = () => {
                     ? "REVIEW & SIGN SIGNIFICANT EVENT RECORD"
                     : reviewReportType === "operatorallotment"
                     ? "REVIEW & SIGN OPERATOR ALLOTMENT SHEET"
-                    : reviewReportType === "eightd"
-                    ? "REVIEW & SIGN 8D PROBLEM SOLVING REPORT"
                     : reviewReportType === "level1maintenance"
                     ? "REVIEW & SIGN LEVEL 1 MAINTENANCE CHECK SHEET"
                     : reviewReportType === "breakdown"
@@ -1465,8 +1366,7 @@ const ProductEngineer = () => {
                     )}
 
                     {reviewReportType !== "significant" &&
-                      reviewReportType !== "operatorallotment" &&
-                      reviewReportType !== "eightd" && (
+                      reviewReportType !== "operatorallotment" && (
                         <div className="flex justify-between items-center pt-1">
                           <span className="text-xs font-bold text-gray-400 uppercase">
                             {reviewReportType === "idletime" ? "Section Incharge" : "Shift Incharge"}

@@ -386,20 +386,6 @@ export const EightDEditForm = ({ record, setRecord }) => {
           blank={{ teamMembers: "", teamLeader: "", prodQualityHead: "" }}
         />
       </Section>
-
-      <Section title="Signatures & Status">
-        <FieldGrid
-          {...common}
-          fields={[
-            t("Shift Supervisor (Production)", ["signatures", "shiftSupervisorProduction"]),
-            t("Team Leader", ["signatures", "teamLeader"]),
-            t("Shift Supervisor (Quality / QC)", ["signatures", "shiftSupervisorQuality"]),
-            t("Production Engineer (PE)", ["signatures", "productionEngineer"]),
-            t("HOF Production", ["signatures", "hofProduction"]),
-            t("Status", ["status"], { options: ["Draft", "Submitted", "Completed"] }),
-          ]}
-        />
-      </Section>
     </div>
   );
 };

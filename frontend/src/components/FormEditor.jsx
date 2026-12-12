@@ -794,11 +794,6 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
           problemDescription: selectedRecord.problemDescription,
           developingSolution: selectedRecord.developingSolution,
           trialRunDetails: selectedRecord.trialRunDetails,
-          signShiftIncharge: selectedRecord.signShiftIncharge,
-          signQualityHead: selectedRecord.signQualityHead,
-          signProductionHead: selectedRecord.signProductionHead,
-          signHofProduction: selectedRecord.signHofProduction,
-          status: selectedRecord.status,
         };
       } else if (activeEditForm.id === "operator-allotment") {
         payload = {
@@ -1339,10 +1334,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                       </div>
                     )}
                             {isEightD && (
-                              <>
-                                <th className="p-3 border-b">Customer</th>
-                                <th className="p-3 border-b">Status</th>
-                              </>
+                              <th className="p-3 border-b">Customer</th>
                             )}
                             {isAllotment && (
                               <>
@@ -1543,12 +1535,7 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                                   </>
                                 )}
                                 {isEightD && (
-                                  <>
-                                    <td className="p-3">{rec.customer || "-"}</td>
-                                    <td className="p-3 font-semibold text-orange-600">
-                                      {rec.status || "-"}
-                                    </td>
-                                  </>
+                                  <td className="p-3">{rec.customer || "-"}</td>
                                 )}
                                 {isAllotment && (
                                   <>
@@ -3042,72 +3029,6 @@ const FormEditor = ({ shopId, lineCodes, triggerToast }) => {
                           }
                           className="w-full border border-gray-300 p-2 rounded text-sm"
                         />
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            Shift Incharge Sign
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.signShiftIncharge || ""}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                signShiftIncharge: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            QC Sign
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.signQualityHead || ""}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                signQualityHead: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            PE Sign
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.signProductionHead || ""}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                signProductionHead: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
-                            HOF Sign
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedRecord.signHofProduction || ""}
-                            onChange={(e) =>
-                              setSelectedRecord((prev) => ({
-                                ...prev,
-                                signHofProduction: e.target.value,
-                              }))
-                            }
-                            className="w-full border border-gray-300 p-2 rounded text-sm font-semibold"
-                          />
-                        </div>
                       </div>
                     </div>
                   ) : isAllotment ? (

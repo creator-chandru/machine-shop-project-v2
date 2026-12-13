@@ -195,7 +195,7 @@ const saveControlSpecifications = async (req, res) => {
     await transaction.commit();
     return res.status(200).json({ success: true, count: cleaned.length, message: "Control specifications saved successfully" });
   } catch (err) {
-    if (transaction) try { await transaction.rollback(); } catch (e) {}
+    if (transaction) try { await transaction.rollback(); } catch (e) { }
     console.error("Save specs error:", err);
     return res.status(500).json({ error: "Failed to save control specifications" });
   }
@@ -294,7 +294,7 @@ const saveJobSetupVerification = async (req, res) => {
     return res.status(400).json({ error: "No inspection specifications entered." });
   }
   if (!assignedQc || !assignedHofInspection || !assignedHof) {
-    return res.status(400).json({ error: "QC, HOF-INSPN and HOF must be assigned" });
+    return res.status(400).json({ error: "QC, QC HOF and HOF must be assigned" });
   }
   if (isPendingValue(signatures?.shiftIncharge)) {
     return res.status(400).json({ error: "Shift Incharge must sign before submitting" });
@@ -468,7 +468,7 @@ const saveJobSetupVerification = async (req, res) => {
     await transaction.commit();
     return res.status(200).json({ success: true, id: savedId, message: "Job Setup Verification saved successfully" });
   } catch (err) {
-    if (transaction) try { await transaction.rollback(); } catch (e) {}
+    if (transaction) try { await transaction.rollback(); } catch (e) { }
     console.error("Save verification error:", err);
     return res.status(500).json({ error: "Failed to save Job Setup Verification" });
   }
@@ -490,18 +490,18 @@ const getHofInspectionUsers = async (req, res) => {
     const r = await sql.query`
       SELECT username AS name, username, employeeId
       FROM dbo.MachineShopUsers
-      WHERE LOWER(role) IN ('hofinspection', 'hofinspn', 'hofinspector', 'hofinsp')
+      WHERE LOWER(REPLACE(role, ' ', '')) IN ('qchof', 'qc-hof')
       ORDER BY username ASC
     `;
 
     const list = r.recordset.length > 0
       ? r.recordset
-      : [{ name: "hofinspection", username: "hofinspection", employeeId: "hofinspection" }];
+      : [{ name: "qchof", username: "qchof", employeeId: "qchof" }];
 
     return res.status(200).json({ hofInspectionList: list });
   } catch (err) {
-    console.error("Error fetching HOF Inspection users:", err);
-    return res.status(500).json({ error: "Failed to fetch HOF Inspection list" });
+    console.error("Error fetching QC HOF users:", err);
+    return res.status(500).json({ error: "Failed to fetch QC HOF list" });
   }
 };
 
@@ -559,7 +559,7 @@ const makePendingHandler = (signCol, assignedCol, label) => async (req, res) => 
 };
 
 const getQcPending = makePendingHandler("Sign_Inspector", "AssignedQc", "QC");
-const getHofInspectionPending = makePendingHandler("Sign_HofInspection", "AssignedHofInspection", "HOF-INSPN");
+const getHofInspectionPending = makePendingHandler("Sign_HofInspection", "AssignedHofInspection", "QC HOF");
 const getHofProductionPending = makePendingHandler("Sign_HofProduction", "AssignedHofProduction", "HOF-PRODN");
 
 const doneExpr = (col) => `(ISNULL(${col}, '') NOT IN ('', 'Pending'))`;
@@ -618,7 +618,7 @@ const signHofInspectionApproval = makeSignHandler({
   signCol: "Sign_HofInspection",
   assignedCol: "AssignedHofInspection",
   otherCols: ["Sign_Inspector", "Sign_ShiftIncharge", "Sign_HofProduction"],
-  label: "HOF-INSPN",
+  label: "QC HOF",
 });
 
 const signHofProductionApproval = makeSignHandler({
@@ -848,7 +848,7 @@ const generatePdfReport = async (req, res) => {
           doc.font("Helvetica").fontSize(6.5).text(specTxt, textX, tableY + 4 + ctrlH + 2, { width: textW, align: "left" });
         }
         if (imgBuf) {
-          try { doc.image(imgBuf, textX + 2, tableY + 4 + textBlockH + 2, { width: imgW, height: imgH }); } catch (e) {}
+          try { doc.image(imgBuf, textX + 2, tableY + 4 + textBlockH + 2, { width: imgW, height: imgH }); } catch (e) { }
         }
 
         tableY += rowH;

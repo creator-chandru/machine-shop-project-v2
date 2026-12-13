@@ -12,7 +12,7 @@ import GM from "./pages/GM";
 import MachineShopDashboard from "./pages/MachineShopDashboard";
 import FormPlaceholder from "./pages/FormPlaceholder";
 import QC from "./pages/qc";
-import HofInspection from "./pages/HofInspection.jsx";// <-- Import new dashboard
+import QCHof from "./pages/QCHof.jsx";
 import Admin from "./pages/Admin";
 import ShiftManager from "./pages/ShiftManager.jsx";
 import QCSupervisor from "./pages/QCSupervisor.jsx";
@@ -23,7 +23,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Login />} />
 
-          {/* 2. Add "qcsupervisor" to /machine-shops allowedRoles */}
+          {/* 2. Replace "hofinspection" with "qchof" in /machine-shops */}
           <Route
             path="/machine-shops"
             element={
@@ -39,9 +39,9 @@ function App() {
                   "qc",
                   "QC",
                   "qualitycontroller",
-                  "hofinspection",
+                  "qchof", // <-- Renamed from "hofinspection"
                   "shiftmanager",
-                  "qcsupervisor" // <-- Add this
+                  "qcsupervisor"
                 ]}
               >
                 <MachineShopDashboard />
@@ -144,12 +144,11 @@ function App() {
             }
           />
 
-          {/* HOF Inspection Dashboard */}
           <Route
-            path="/hof-inspection/:shopId"
+            path="/qc-hof/:shopId"
             element={
-              <ProtectedRoute allowedRoles={["hofinspection"]}>
-                <HofInspection />
+              <ProtectedRoute allowedRoles={["qchof"]}>
+                <QCHof />
               </ProtectedRoute>
             }
           />

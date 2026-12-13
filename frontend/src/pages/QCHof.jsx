@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import Header from "../components/Header";
-import { 
-  ClipboardCheck, 
-  RefreshCw, 
-  Loader, 
+import {
+  ClipboardCheck,
+  RefreshCw,
+  Loader,
   X,
   Building2,
   UserCheck,
@@ -14,7 +14,7 @@ import {
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
-const HofInspection = () => {
+const QCHof = () => {
   const { shopId } = useParams();
 
   const [pendingReports, setPendingReports] = useState([]);
@@ -30,8 +30,7 @@ const HofInspection = () => {
       return {};
     }
   })();
-  const currentRoleName = currentUser.username || currentUser.employeeId || "HOF Inspection";
-
+  const currentRoleName = currentUser.username || currentUser.employeeId || "QC HOF";
   useEffect(() => {
     return () => {
       if (pdfUrl) URL.revokeObjectURL(pdfUrl);
@@ -97,6 +96,8 @@ const HofInspection = () => {
         partName: report.partName || "",
         date: isoDate,
         shopId: String(report.machineShop || shopId || 3),
+        ...(report.shift ? { shift: report.shift } : {}),
+        ...(report.operationNo ? { operationNo: report.operationNo } : {}),
       });
 
       const res = await fetch(
@@ -143,7 +144,7 @@ const HofInspection = () => {
         fetchPendingReports();
       }, 1500);
     } catch (err) {
-      toast.error("Failed to save HOF Inspection approval.");
+      toast.error("Failed to save QC HOF approval.");
     }
   };
 
@@ -154,16 +155,16 @@ const HofInspection = () => {
 
       {/* Main Page Content */}
       <div className="p-6 md:p-10 max-w-7xl mx-auto space-y-8">
-        
+
         {/* Primary Verification Workspace Card */}
         <div className="bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden text-gray-800">
-          
+
           {/* Card Topbar: Header, Logged In Info, and Controls */}
           <div className="px-6 py-5 border-b border-gray-200 bg-gray-50 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2.5">
                 <h1 className="text-xl md:text-2xl font-black text-gray-900 uppercase tracking-tight">
-                  HOF Inspection Dashboard
+                  QC HOF Dashboard
                 </h1>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-sm">
                   <Building2 className="w-3.5 h-3.5" />
@@ -178,7 +179,7 @@ const HofInspection = () => {
             <div className="flex items-center gap-3 self-start md:self-auto">
               <div className="flex items-center gap-2.5 bg-white border border-gray-300 px-3.5 py-1.5 rounded-xl shadow-sm text-xs">
                 <UserCheck className="w-4 h-4 text-indigo-600" />
-                <span className="font-semibold text-gray-500">HOF-INSPN:</span>
+                <span className="font-semibold text-gray-500">QC HOF:</span>
                 <span className="font-extrabold text-gray-800 uppercase">{currentRoleName}</span>
               </div>
 
@@ -295,7 +296,7 @@ const HofInspection = () => {
               </span>
               <div>
                 <h3 className="font-extrabold text-lg tracking-wide uppercase text-indigo-400 leading-tight">
-                  Review & Sign Job Setup Verification (HOF-INSPN)
+                  Review & Sign Job Setup Verification (QC HOF)
                 </h3>
                 <p className="text-xs text-gray-400">Examine PDF report details before recording official inspection authorization</p>
               </div>
@@ -330,7 +331,7 @@ const HofInspection = () => {
               <div className="p-7 flex-1 flex flex-col justify-between">
                 <div className="space-y-5">
                   <h4 className="text-xs font-black text-indigo-400 tracking-widest uppercase">Report Metadata</h4>
-                  
+
                   <div className="bg-slate-800/80 p-5 rounded-2xl border border-slate-700/80 shadow-inner flex flex-col gap-3 text-sm">
                     <div className="flex flex-col gap-1 border-b border-slate-700/60 pb-2">
                       <span className="text-xs font-bold text-gray-400 uppercase">Part Details</span>
@@ -381,4 +382,4 @@ const HofInspection = () => {
   );
 };
 
-export default HofInspection;
+export default QCHof;

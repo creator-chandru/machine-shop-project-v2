@@ -20,7 +20,7 @@ const MachineShopDashboard = () => {
     productengineer: "/product-engineer",
     gm: "/gm",
     qc: "/qc",
-    hofinspection: "/hof-inspection", // <-- Added mapping for HOF Inspection
+    qchof: "/qc-hof", 
     shiftmanager: "/shiftmanager",
     qcsupervisor: "/qc-supervisor",
   };

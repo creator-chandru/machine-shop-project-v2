@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useLineSet } from "../context/LineSetContext.jsx";
 import { ArrowLeft, FileDown, Save, Plus, Trash2, ImagePlus, X, CheckCircle2, AlertTriangle, Clock, Info } from "lucide-react";
 import Header from "../components/Header";
-import {OPERATION_OPTIONS, blobToCompressedDataUrl, imageFromPasteEvent, imageFromClipboardApi} from "../components/specImage.jsx";
+import { OPERATION_OPTIONS, blobToCompressedDataUrl, imageFromPasteEvent, imageFromClipboardApi } from "../components/specImage.jsx";
 const API = process.env.REACT_APP_API_URL || "";
 
 const formMeta = {
@@ -175,7 +175,7 @@ export default function JobSetupVerification() {
   }, [isSavedRecord]);
 
   useEffect(() => {
-  setActivePage(1);
+    setActivePage(1);
   }, [form.partName, form.operationNo, form.date, form.shift]);
 
   useEffect(() => {
@@ -268,7 +268,7 @@ export default function JobSetupVerification() {
           const data = await hofInspnRes.json();
           setHofInspnUsers(data.hofInspectionList || []);
         } else {
-          setHofInspnUsers([{ username: "hofinspection" }]);
+          setHofInspnUsers([{ username: "qchof" }]);
         }
 
         if (hofRes && hofRes.ok) {
@@ -291,9 +291,9 @@ export default function JobSetupVerification() {
       partSets.length > 0
         ? partSets.map((p) => p.partName).filter(Boolean)
         : [
-            ...machineDetails.map((m) => m.partName).filter(Boolean),
-            ...lineMappings.map((m) => m.partSet).filter(Boolean),
-          ]
+          ...machineDetails.map((m) => m.partName).filter(Boolean),
+          ...lineMappings.map((m) => m.partSet).filter(Boolean),
+        ]
     )
   );
 
@@ -319,7 +319,7 @@ export default function JobSetupVerification() {
             totalTime: totalTimeStr,
           }));
         }
-      } catch (e) {}
+      } catch (e) { }
     }
   }, [form.settingStartedAt, form.settingFinishedAt, form.inspectionTimeMetrology, isSavedRecord]);
 
@@ -371,7 +371,7 @@ export default function JobSetupVerification() {
         if (Array.isArray(parsed)) {
           setRows(renumberRows(parsed.map((r) => ({ ...r, pageNo: r.pageNo || 1, isExisting: true }))));
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     setSignatures({
@@ -750,9 +750,9 @@ export default function JobSetupVerification() {
       return;
     }
     if (!form.assignedHofInspection) {
-      triggerToast("Please select a HOF in 'HOF-INSPN'.", "error");
-      return;
-    }
+  triggerToast("Please select a QC HOF in 'QC HOF (HOF-INSPN)'.", "error");
+  return;
+}
     if (!form.assignedHof) {
       triggerToast("Please select a HOF in 'HOF-PRODN'.", "error");
       return;
@@ -893,7 +893,7 @@ export default function JobSetupVerification() {
       )}
 
       <div className={`bg-white w-full max-w-[98rem] rounded-2xl p-4 sm:p-8 lg:p-10 shadow-2xl border border-gray-200/80 space-y-7 my-4 ${lockedTextCls}`}>
-        
+
         {/* TOP HEADER */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-gray-200 pb-5 gap-4">
           <div className="flex items-start sm:items-center gap-3.5">
@@ -965,7 +965,7 @@ export default function JobSetupVerification() {
 
         {/* 2. PART & TIMING DETAILS */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          
+
           {/* Basic Part Setup */}
           <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm flex flex-col justify-between">
             <div className="space-y-4">
@@ -1272,7 +1272,7 @@ export default function JobSetupVerification() {
 
         {/* 4. ACTUAL VALUES & CONTROL SPECIFICATIONS */}
         <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-          
+
           {/* Symbol Bar */}
           {!isSavedRecord && (
             <div className="bg-orange-50/70 border border-orange-200 p-3 rounded-xl flex flex-wrap items-center gap-2 text-xs">
@@ -1337,11 +1337,10 @@ export default function JobSetupVerification() {
                   key={p}
                   type="button"
                   onClick={() => setActivePage(p)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
-                    p === currentPage
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${p === currentPage
                       ? "bg-orange-500 text-white border-orange-500 shadow"
                       : "bg-white text-gray-700 border-gray-300 hover:border-orange-400"
-                  }`}
+                    }`}
                 >
                   Page {p}
                 </button>
@@ -1469,9 +1468,8 @@ export default function JobSetupVerification() {
 
                         <td className="p-1 border-l border-gray-200">
                           <select
-                            className={`w-full text-center font-bold text-xs p-1.5 rounded-lg outline-none bg-white border border-gray-300 cursor-pointer ${
-                              r.status === 'OK' ? 'text-green-700' : r.status === 'NOT OK' ? 'text-red-700' : 'text-gray-800'
-                            }`}
+                            className={`w-full text-center font-bold text-xs p-1.5 rounded-lg outline-none bg-white border border-gray-300 cursor-pointer ${r.status === 'OK' ? 'text-green-700' : r.status === 'NOT OK' ? 'text-red-700' : 'text-gray-800'
+                              }`}
                             value={r.status || ""}
                             onChange={(e) => updateRow(idx, "status", e.target.value)}
                           >
@@ -1560,7 +1558,7 @@ export default function JobSetupVerification() {
                       assigned: form.assignedQc,
                       field: "assignedQc",
                       users: qcUsers,
-                      placeholder: "-- Select QC --",
+                      placeholder: "-- Select QC--",
                     })}
                   </td>
 
@@ -1594,7 +1592,7 @@ export default function JobSetupVerification() {
                       assigned: form.assignedHofInspection,
                       field: "assignedHofInspection",
                       users: hofInspnUsers,
-                      placeholder: "-- Select HOF-INSPN --",
+                      placeholder: "-- Select QC HOF --",
                     })}
                   </td>
 

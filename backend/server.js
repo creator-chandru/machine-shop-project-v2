@@ -34,6 +34,7 @@ const robotControlsRoutes = require("./routes/robotControlsRoutes.js");
 const robotManualTransitionRoutes = require("./routes/robotManualTransitionRoutes.js");
 const shiftManagerRoutes = require("./routes/ShiftManagerroutes.js");
 const generalManagerRoutes = require("./routes/generalManagerRoutes.js");
+const userRoutes = require("./routes/userRoutes");
 const app = express();
 
 app.use(cors({
@@ -77,6 +78,7 @@ app.use('/api', robotControlsRoutes);
 app.use('/api', robotManualTransitionRoutes);
 app.use('/api/shift-manager', shiftManagerRoutes);
 app.use('/api/general-manager', generalManagerRoutes);
+app.use("/api/users", userRoutes);
 app.use(express.json({ limit: "25mb"}));
 
 const PORT = process.env.PORT || 5000;

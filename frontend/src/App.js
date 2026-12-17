@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { LineSetProvider } from "./context/LineSetContext.jsx";
-
+import BreakdownIntimationServiceReport from "./pages/breakdown_intimation_service_report.jsx"; // adjust path if needed
 import Login from "./pages/Login";
 import ShiftIncharge from "./pages/ShiftIncharge";
 import Operator from "./pages/Operator";
@@ -16,6 +16,8 @@ import QCHof from "./pages/QCHof.jsx";
 import Admin from "./pages/Admin";
 import ShiftManager from "./pages/ShiftManager.jsx";
 import QCSupervisor from "./pages/QCSupervisor.jsx";
+import MaintenanceSupervisor from "./pages/MaintenanceSupervisor.jsx";
+import MaintenanceHof from "./pages/MaintenanceHof.jsx";
 function App() {
   return (
     <BrowserRouter>
@@ -41,7 +43,9 @@ function App() {
                   "qualitycontroller",
                   "qchof", // <-- Renamed from "hofinspection"
                   "shiftmanager",
-                  "qcsupervisor"
+                  "qcsupervisor",
+                  "maintenancesupervisor",
+                  "maintenancehof"
                 ]}
               >
                 <MachineShopDashboard />
@@ -114,7 +118,9 @@ function App() {
                   "admin",
                   "qc",
                   "QC",
-                  "shiftmanager"
+                  "shiftmanager",
+                  "maintenancesupervisor",
+                  "maintenancehof"
                 ]}
               >
                 <Operator />
@@ -202,7 +208,23 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["shiftmanager"]}><ShiftManager /></ProtectedRoute>
             } />
+ <Route
+  path="/maintenancesupervisor/:shopId/breakdown-intimation-service-report/:reportId"
+  element={
+    <ProtectedRoute allowedRoles={["maintenancesupervisor"]}>
+      <BreakdownIntimationServiceReport />
+    </ProtectedRoute>
+  }
+/>
 
+<Route
+  path="/maintenancehof/:shopId/breakdown-intimation-service-report/:reportId"
+  element={
+    <ProtectedRoute allowedRoles={["maintenancehof"]}>
+      <BreakdownIntimationServiceReport />
+    </ProtectedRoute>
+  }
+/>
           <Route
             path="/unauthorized"
             element={<h1>Unauthorized Access</h1>}

@@ -8,7 +8,11 @@ const {
   signPeBreakdownReport,
   generateBreakdownPdfReport,
   getAdminBreakdownRecords,
-  updateAdminBreakdownRecord
+  updateAdminBreakdownRecord,
+  getMaintenancePendingReports,
+  getMaintenanceMonitorReports,
+  getBreakdownIntimationReportById,
+  updateBreakdownIntimationReport
 } = require('../controllers/breakDownController.js');
 
 // --- ADDED: QF Values Controller Imports ---
@@ -39,5 +43,9 @@ router.put('/breakdown-intimation-report/admin/update', updateAdminBreakdownReco
 router.get('/qf-values', getFormSettings);
 router.put('/qf-values', updateFormSettings);
 router.get('/qf-values/history/:formName', getFormQfHistory);
+router.get('/maintenance/pending', getMaintenancePendingReports);
+router.get('/maintenance/monitor', getMaintenanceMonitorReports);
+router.get('/:id', getBreakdownIntimationReportById);
+router.put('/:id', updateBreakdownIntimationReport);
 
 module.exports = router;

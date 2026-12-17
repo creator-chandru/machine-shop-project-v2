@@ -420,7 +420,6 @@ const generateBreakdownPdfReport = async (req, res) => {
       return res.status(404).send("No records found for the selected parameters.");
     }
 
-    // --- Fetch QF History for Breakdown Intimation Report with formatted date ---
     let qfHistory = [];
     try {
       const qfRes = await sql.query(`
@@ -433,7 +432,6 @@ const generateBreakdownPdfReport = async (req, res) => {
       console.error("Warning: Could not fetch BreakdownIntimationQFvalues:", qfErr.message);
     }
 
-    // --- Effective QF Value Resolver (Historical Lookup Logic) ---
     const getEffectiveQfValue = (recordDateStr) => {
       const fallback = "QF/07/MRO-10, Rev. No.:01 dt 01.04.2022";
       if (!qfHistory || qfHistory.length === 0) return fallback;
@@ -464,14 +462,14 @@ const generateBreakdownPdfReport = async (req, res) => {
     doc.pipe(res);
 
     const startX = 25;
-    const pageWidth = doc.page.width - 50; 
+    const pageWidth = doc.page.width - 50;
     const pad = 3;
 
     records.forEach((r, idx) => {
       if (idx > 0) doc.addPage();
 
       let currY = 25;
-      const effectiveQf = getEffectiveQfValue(r.reportDate); // Dynamically resolves past or present QF version based on record date
+      const effectiveQf = getEffectiveQfValue(r.reportDate);
 
       doc.font("Helvetica-Bold").fontSize(15).fillColor("black").text("SAKTHI", startX, currY);
       doc.fontSize(13).text("AUTO", startX, currY + 15);
@@ -510,7 +508,7 @@ const generateBreakdownPdfReport = async (req, res) => {
       doc.font("Helvetica").text(r.reportTime || "-", col2X + 38, currY + 34);
 
       doc.font("Helvetica-Bold").text("Category of Complaint :", startX + 6, currY + 47);
-      
+
       const mechBoxX = startX + 115;
       doc.rect(mechBoxX, currY + 47, 7, 7).stroke();
       if (r.categoryMechanical) doc.font("Helvetica-Bold").fontSize(7).text("✓", mechBoxX + 1, currY + 47);
@@ -746,7 +744,6 @@ const generateBreakdownPdfReport = async (req, res) => {
       doc.text("AT  - ACTUAL TIME (WORKED)", startX + 350, currY + 16);
       doc.text("TT  - TOTAL DOWN TIME", startX + 350, currY + 26);
 
-      // Render the dynamically resolved effective QF value in the PDF footer
       doc.font("Helvetica").fontSize(6.5).fillColor("#4b5563").text(effectiveQf, startX, currY + legH + 4);
     });
 
@@ -909,12 +906,206 @@ const updateAdminBreakdownRecord = async (req, res) => {
       return res.status(404).json({ error: 'Record not found' });
     }
 
-    return res.status(200).json({ message: 'Breakdown record updated successfully' });
+    return res.status(200).json({ message: 'Record updated successfully' });
   } catch (err) {
-    console.error('Error updating breakdown record:', err);
+    console.error('Error updating admin breakdown record:', err);
     return res.status(500).json({ error: 'Failed to update breakdown record' });
   }
 };
+
+// ============================================================
+// 8. GET SINGLE REPORT BY ID (FOR MAINTENANCE EDITING)
+// ============================================================
+const getBreakdownIntimationReportById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const request = new sql.Request();
+    request.input('id', sql.Int, parseInt(id, 10));
+
+    const result = await request.query(`
+      SELECT 
+        id, machineShop, lineCode, plantName, machineNo,
+        FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
+        shift, reportTime, categoryMechanical, categoryElectrical,
+        failureDescription, inchargeSignature,
+        observationStartTime, observationDescription,
+        correctiveActionType, correctiveActionDescription,
+        FORMAT(workCompletedDate, 'yyyy-MM-dd') AS workCompletedDate,
+        workCompletedTime, assignedPeWork, workCompletedSignature,
+        FORMAT(performanceReportDate, 'yyyy-MM-dd') AS performanceReportDate,
+        performanceReportTime, assignedPePerformance, performanceReportSignature,
+        timeLossDetailsOt, timeLossData, workersData, sparesData, status
+      FROM BreakdownIntimationReport
+      WHERE id = @id
+    `);
+
+    if (!result.recordset.length) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+
+    const r = result.recordset[0];
+    return res.status(200).json({
+      ...r,
+      timeLoss: r.timeLossData ? JSON.parse(r.timeLossData) : null,
+      workers: r.workersData ? JSON.parse(r.workersData) : [],
+      spares: r.sparesData ? JSON.parse(r.sparesData) : [],
+    });
+  } catch (err) {
+    console.error('Error fetching breakdown report by ID:', err);
+    return res.status(500).json({ error: 'Failed to fetch breakdown report' });
+  }
+};
+
+// ============================================================
+// 9. UPDATE EXISTING REPORT (MAINTENANCE TEAM SUBMIT)
+// ============================================================
+const updateBreakdownIntimationReport = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      basicInfo,
+      natureOfFailure,
+      observation,
+      correctiveAction,
+      workCompleted,
+      performanceReport,
+      timeLoss,
+      workers,
+      spares,
+      status,
+    } = req.body;
+
+    const request = new sql.Request();
+    request.input('id', sql.Int, parseInt(id, 10));
+    request.input('plantName', sql.NVarChar(100), basicInfo?.plantName || '');
+    request.input('lineCode', sql.NVarChar(100), basicInfo?.lineNo || basicInfo?.lineCode || '');
+    request.input('machineNo', sql.NVarChar(100), basicInfo?.machineNo || '');
+    request.input('shift', sql.NVarChar(20), basicInfo?.shift || 'I');
+    request.input('reportTime', sql.NVarChar(50), basicInfo?.time || '');
+    request.input('categoryMechanical', sql.Bit, basicInfo?.category?.mechanical ? 1 : 0);
+    request.input('categoryElectrical', sql.Bit, basicInfo?.category?.electrical ? 1 : 0);
+    request.input('failureDescription', sql.NVarChar(sql.MAX), natureOfFailure?.description || '');
+    request.input('observationStartTime', sql.NVarChar(50), observation?.workStartTime || '');
+    request.input('observationDescription', sql.NVarChar(sql.MAX), observation?.description || '');
+    request.input('correctiveActionType', sql.NVarChar(50), correctiveAction?.actionType || 'Electrical');
+    request.input('correctiveActionDescription', sql.NVarChar(sql.MAX), correctiveAction?.description || '');
+    request.input('workCompletedDate', sql.Date, workCompleted?.date ? String(workCompleted.date).split('T')[0] : null);
+    request.input('workCompletedTime', sql.NVarChar(50), workCompleted?.time || '');
+    request.input('assignedPeWork', sql.NVarChar(100), String(workCompleted?.assignedPe || '').trim());
+    request.input('performanceReportDate', sql.Date, performanceReport?.date ? String(performanceReport.date).split('T')[0] : null);
+    request.input('performanceReportTime', sql.NVarChar(50), performanceReport?.time || '');
+    request.input('assignedPePerformance', sql.NVarChar(100), String(performanceReport?.assignedPe || '').trim());
+    request.input('timeLossDetailsOt', sql.NVarChar(sql.MAX), timeLoss?.detailsOfOt || '');
+    request.input('timeLossData', sql.NVarChar(sql.MAX), timeLoss ? JSON.stringify(timeLoss) : '');
+    request.input('workersData', sql.NVarChar(sql.MAX), workers ? JSON.stringify(workers) : '');
+    request.input('sparesData', sql.NVarChar(sql.MAX), spares ? JSON.stringify(spares) : '');
+    request.input('status', sql.NVarChar(50), status || 'Maintenance Completed');
+
+    const result = await request.query(`
+      UPDATE BreakdownIntimationReport
+      SET
+        plantName = @plantName,
+        lineCode = @lineCode,
+        machineNo = @machineNo,
+        shift = @shift,
+        reportTime = @reportTime,
+        categoryMechanical = @categoryMechanical,
+        categoryElectrical = @categoryElectrical,
+        failureDescription = @failureDescription,
+        observationStartTime = @observationStartTime,
+        observationDescription = @observationDescription,
+        correctiveActionType = @correctiveActionType,
+        correctiveActionDescription = @correctiveActionDescription,
+        workCompletedDate = @workCompletedDate,
+        workCompletedTime = @workCompletedTime,
+        assignedPeWork = @assignedPeWork,
+        performanceReportDate = @performanceReportDate,
+        performanceReportTime = @performanceReportTime,
+        assignedPePerformance = @assignedPePerformance,
+        timeLossDetailsOt = @timeLossDetailsOt,
+        timeLossData = @timeLossData,
+        workersData = @workersData,
+        sparesData = @sparesData,
+        status = @status
+      WHERE id = @id
+    `);
+
+    if (!result.rowsAffected[0]) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+
+    return res.status(200).json({ message: 'Breakdown report updated successfully!' });
+  } catch (err) {
+    console.error('Error updating breakdown report:', err);
+    return res.status(500).json({ error: 'Failed to update breakdown report' });
+  }
+};
+
+// ============================================================
+// 10. MAINTENANCE SUPERVISOR: GET HALF-COMPLETED REPORTS
+// ============================================================
+const getMaintenancePendingReports = async (req, res) => {
+  try {
+    const { shopId } = req.query;
+    const request = new sql.Request();
+    let shopFilter = '';
+    if (shopId) {
+      request.input('machineShop', sql.Int, parseInt(shopId, 10));
+      shopFilter = ' AND machineShop = @machineShop';
+    }
+
+    const result = await request.query(`
+      SELECT 
+        id, machineShop, lineCode, plantName, machineNo,
+        FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
+        shift, reportTime, failureDescription, inchargeSignature, status
+      FROM BreakdownIntimationReport
+      WHERE status = 'Submitted' ${shopFilter}
+      ORDER BY reportDate DESC, id DESC
+    `);
+
+    return res.status(200).json(result.recordset);
+  } catch (err) {
+    console.error('Error fetching maintenance pending reports:', err);
+    return res.status(500).json({ error: 'Failed to fetch pending reports' });
+  }
+};
+
+// ============================================================
+// 11. MAINTENANCE HOF: MONITOR SUPERVISORS & ALL REPORTS
+// ============================================================
+const getMaintenanceMonitorReports = async (req, res) => {
+  try {
+    const { shopId } = req.query;
+    const request = new sql.Request();
+    let shopFilter = '';
+    if (shopId) {
+      request.input('machineShop', sql.Int, parseInt(shopId, 10));
+      shopFilter = ' AND machineShop = @machineShop';
+    }
+
+    const result = await request.query(`
+      SELECT 
+        id, machineShop, lineCode, plantName, machineNo,
+        FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
+        shift, inchargeSignature, workersData, status
+      FROM BreakdownIntimationReport
+      WHERE 1=1 ${shopFilter}
+      ORDER BY reportDate DESC, id DESC
+    `);
+
+    const records = result.recordset.map((r) => ({
+      ...r,
+      workers: r.workersData ? JSON.parse(r.workersData) : [],
+    }));
+
+    return res.status(200).json(records);
+  } catch (err) {
+    console.error('Error fetching maintenance monitor reports:', err);
+    return res.status(500).json({ error: 'Failed to fetch monitoring reports' });
+  }
+};
+
 module.exports = {
   saveBreakdownIntimationReport,
   getBreakdownIntimationReports,
@@ -922,5 +1113,9 @@ module.exports = {
   signPeBreakdownReport,
   generateBreakdownPdfReport,
   getAdminBreakdownRecords,
-  updateAdminBreakdownRecord
+  updateAdminBreakdownRecord,
+  getBreakdownIntimationReportById,
+  updateBreakdownIntimationReport,
+  getMaintenancePendingReports,
+  getMaintenanceMonitorReports,
 };

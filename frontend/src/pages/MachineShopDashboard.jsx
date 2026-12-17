@@ -23,6 +23,8 @@ const MachineShopDashboard = () => {
     qchof: "/qc-hof", 
     shiftmanager: "/shiftmanager",
     qcsupervisor: "/qc-supervisor",
+    maintenancesupervisor: "/maintenancesupervisor",
+    maintenancehof: "/maintenancehof"
   };
 
   const machineShops = [

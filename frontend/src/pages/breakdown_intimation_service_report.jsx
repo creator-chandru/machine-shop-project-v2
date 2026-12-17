@@ -8,11 +8,8 @@ import {
   Plus,
   Minus,
   CheckCircle2,
-  Clock,
-  Wrench,
-  AlertTriangle,
-  FileSpreadsheet,
-  Info
+  Info,
+  Loader
 } from "lucide-react";
 import Header from "../components/Header";
 
@@ -64,27 +61,38 @@ const Toast = ({ message, type, onClose }) => {
 };
 
 export default function BreakdownIntimationServiceReport() {
-  const { shopId } = useParams();
+  const { shopId, reportId } = useParams();
   const navigate = useNavigate();
+  const isEditMode = Boolean(reportId);
 
   // Role extraction
   const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
   const currentUsername = currentUser?.username || currentUser?.employeeId || "Unknown";
   const currentUserRole = (currentUser?.role || "").toLowerCase();
 
-  const isShiftIncharge =
-    currentUserRole === "shiftincharge" ||
-    currentUserRole === "supervisor" ||
-    currentUserRole === "operator" ||
-    currentUserRole === "";
   const isPE =
     currentUserRole === "pe" ||
     currentUserRole === "productengineer" ||
     currentUserRole === "productionengineer";
 
+  const isMaintenance =
+    currentUserRole === "supervisor" ||
+    currentUserRole === "maintenancesupervisor" ||
+    currentUserRole === "maintenance" ||
+    currentUserRole === "hof" ||
+    currentUserRole === "hod";
+
+  const isShiftIncharge =
+    !isEditMode &&
+    (currentUserRole === "shiftincharge" ||
+      currentUserRole === "supervisor" ||
+      currentUserRole === "operator" ||
+      currentUserRole === "");
+
   const [toast, setToast] = useState({ message: "", type: "" });
   const [peUsers, setPeUsers] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [isLoadingReport, setIsLoadingReport] = useState(false);
   const [isSavedRecord, setIsSavedRecord] = useState(false);
 
   // PDF Date Range Modal States
@@ -162,6 +170,96 @@ export default function BreakdownIntimationServiceReport() {
 
   const [workers, setWorkers] = useState([emptyWorkerRow()]);
   const [spares, setSpares] = useState([emptySpareRow(1)]);
+
+  // Load existing report when opened in edit mode (Maintenance Supervisor / HOF)
+  useEffect(() => {
+    if (!reportId) return;
+
+    const fetchExistingReport = async () => {
+      setIsLoadingReport(true);
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(
+          `${process.env.REACT_APP_API_URL}/api/breakdown-intimation-report/${reportId}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (!res.ok) throw new Error("Failed to load report");
+        const r = await res.json();
+
+        setBasicInfo({
+          plantName: r.plantName || "",
+          lineNo: r.lineCode || "",
+          machineNo: r.machineNo || "",
+          date: r.reportDate ? String(r.reportDate).split("T")[0] : "",
+          shift: r.shift || "I",
+          time: r.reportTime || "",
+          category: {
+            mechanical: Boolean(r.categoryMechanical),
+            electrical: Boolean(r.categoryElectrical),
+          },
+        });
+
+        setNatureOfFailure({
+          description: r.failureDescription || "",
+          inchargeSignature: r.inchargeSignature || "",
+        });
+
+        setObservation({
+          workStartTime: r.observationStartTime || "",
+          description: r.observationDescription || "",
+        });
+
+        setCorrectiveAction({
+          actionType: r.correctiveActionType || "Electrical",
+          description: r.correctiveActionDescription || "",
+        });
+
+        setWorkCompleted({
+          date: r.workCompletedDate ? String(r.workCompletedDate).split("T")[0] : "",
+          time: r.workCompletedTime || "",
+          assignedPe: r.assignedPeWork || "",
+          signature:
+            r.workCompletedSignature && r.workCompletedSignature !== "Pending"
+              ? r.workCompletedSignature
+              : "",
+        });
+
+        setPerformanceReport({
+          date: r.performanceReportDate ? String(r.performanceReportDate).split("T")[0] : "",
+          time: r.performanceReportTime || "",
+          assignedPe: r.assignedPePerformance || "",
+          signature:
+            r.performanceReportSignature && r.performanceReportSignature !== "Pending"
+              ? r.performanceReportSignature
+              : "",
+        });
+
+        if (r.timeLoss) {
+          setTimeLoss({
+            from: r.timeLoss.from || { td: "", wm: "", ss: "", sp: "", ot: "", at: "", tt: "" },
+            to: r.timeLoss.to || { td: "", wm: "", ss: "", sp: "", ot: "", at: "", tt: "" },
+            timeLoss: r.timeLoss.timeLoss || { td: "", wm: "", ss: "", sp: "", ot: "", at: "", tt: "" },
+            detailsOfOt: r.timeLoss.detailsOfOt || r.timeLossDetailsOt || "",
+          });
+        }
+
+        if (Array.isArray(r.workers) && r.workers.length > 0) {
+          setWorkers(r.workers);
+        }
+
+        if (Array.isArray(r.spares) && r.spares.length > 0) {
+          setSpares(r.spares);
+        }
+      } catch (err) {
+        console.error("Error loading breakdown report:", err);
+        triggerToast("Failed to load breakdown report for editing.", "error");
+      } finally {
+        setIsLoadingReport(false);
+      }
+    };
+
+    fetchExistingReport();
+  }, [reportId]);
 
   // Fetch Production Engineers for dropdowns
   useEffect(() => {
@@ -368,7 +466,7 @@ export default function BreakdownIntimationServiceReport() {
     }
   };
 
-  // Save handler
+  // Save / Update handler
   const handleSave = async () => {
     if (!basicInfo.lineNo || !basicInfo.lineNo.trim()) {
       triggerToast("Please enter Line No.", "error");
@@ -383,7 +481,7 @@ export default function BreakdownIntimationServiceReport() {
       return;
     }
 
-    if (isShiftIncharge) {
+    if (isShiftIncharge && !isEditMode) {
       if (!natureOfFailure.inchargeSignature) {
         triggerToast("Please approve under 'Nature of Failure' before submitting.", "error");
         return;
@@ -398,6 +496,13 @@ export default function BreakdownIntimationServiceReport() {
       }
     }
 
+    const computedStatus =
+      workCompleted.signature && performanceReport.signature
+        ? "Completed"
+        : isEditMode && isMaintenance
+        ? "Maintenance Completed"
+        : "Submitted";
+
     const payload = {
       shopId: shopId || 3,
       basicInfo,
@@ -409,23 +514,25 @@ export default function BreakdownIntimationServiceReport() {
       timeLoss,
       workers,
       spares,
-      status: workCompleted.signature && performanceReport.signature ? "Completed" : "Submitted",
+      status: computedStatus,
     };
 
     setIsSaving(true);
     try {
       const token = localStorage.getItem("token");
-      const res = await fetch(
-        `${process.env.REACT_APP_API_URL}/api/breakdown-intimation-report`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(payload),
-        }
-      );
+      const url = isEditMode
+        ? `${process.env.REACT_APP_API_URL}/api/breakdown-intimation-report/${reportId}`
+        : `${process.env.REACT_APP_API_URL}/api/breakdown-intimation-report`;
+      const method = isEditMode ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         const errorText = await res.text();
@@ -434,7 +541,12 @@ export default function BreakdownIntimationServiceReport() {
 
       setIsSaving(false);
       setIsSavedRecord(true);
-      triggerToast("Breakdown Intimation / Service Report saved successfully!", "success");
+      triggerToast(
+        isEditMode
+          ? "Breakdown Intimation / Service Report updated successfully!"
+          : "Breakdown Intimation / Service Report saved successfully!",
+        "success"
+      );
     } catch (err) {
       console.error("Save error:", err);
       setIsSaving(false);
@@ -544,6 +656,11 @@ export default function BreakdownIntimationServiceReport() {
                 <span className="text-xs bg-gray-100 text-gray-600 font-bold px-2 py-0.5 rounded border border-gray-200">
                   REV: {formMeta.revision}
                 </span>
+                {isEditMode && (
+                  <span className="text-xs bg-orange-100 text-orange-700 font-bold px-2.5 py-0.5 rounded border border-orange-200">
+                    REPORT #{reportId}
+                  </span>
+                )}
               </div>
               <h1 className="text-sm sm:text-base font-extrabold text-gray-800 uppercase tracking-wide mt-0.5">
                 {formMeta.title}
@@ -566,693 +683,710 @@ export default function BreakdownIntimationServiceReport() {
           </div>
         </div>
 
-        {/* 1. BASIC INFORMATION & CATEGORY */}
-        <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-5 shadow-sm">
-          <div className="flex items-center justify-between border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                1. Basic Information
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs sm:text-sm">
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Plant Name</label>
-              <input
-                type="text"
-                placeholder="e.g. MS - IV"
-                className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
-                value={basicInfo.plantName}
-                onChange={(e) => handleBasicInfoChange("plantName", e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Line No</label>
-              <input
-                type="text"
-                placeholder="e.g. MV-201 / V.W. 2084 - Ist"
-                className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
-                value={basicInfo.lineNo}
-                onChange={(e) => handleBasicInfoChange("lineNo", e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Machine No</label>
-              <input
-                type="text"
-                placeholder="e.g. CM - 261"
-                className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
-                value={basicInfo.machineNo}
-                onChange={(e) => handleBasicInfoChange("machineNo", e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Date</label>
-              <input
-                type="date"
-                className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all cursor-pointer"
-                value={basicInfo.date}
-                onChange={(e) => handleBasicInfoChange("date", e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Shift</label>
-              <select
-                className="border border-gray-300 rounded-lg p-2.5 font-semibold bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all cursor-pointer"
-                value={basicInfo.shift}
-                onChange={(e) => handleBasicInfoChange("shift", e.target.value)}
-              >
-                <option value="I">Shift I</option>
-                <option value="II">Shift II</option>
-                <option value="III">Shift III</option>
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Breakdown Time</label>
-              <input
-                type="text"
-                placeholder="e.g. 6:40 pm"
-                className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
-                value={basicInfo.time}
-                onChange={(e) => handleBasicInfoChange("time", e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-6 pt-3 border-t border-gray-200">
-            <span className="font-bold text-gray-800 text-xs uppercase tracking-wider">
-              Category of Complaint:
+        {isLoadingReport ? (
+          <div className="flex flex-col items-center justify-center py-20 text-gray-500 gap-3">
+            <Loader className="w-9 h-9 animate-spin text-orange-500" />
+            <span className="text-sm font-bold uppercase tracking-wider">
+              Loading Breakdown Report #{reportId}...
             </span>
-            <div className="flex items-center gap-6">
-              <label className="inline-flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-gray-800 select-none">
-                <input
-                  type="checkbox"
-                  checked={basicInfo.category.mechanical}
-                  onChange={() => handleCategoryChange("mechanical")}
-                  className="w-4 h-4 text-orange-600 rounded border-gray-400 focus:ring-orange-500 cursor-pointer"
-                />
-                Mechanical
-              </label>
-              <label className="inline-flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-gray-800 select-none">
-                <input
-                  type="checkbox"
-                  checked={basicInfo.category.electrical}
-                  onChange={() => handleCategoryChange("electrical")}
-                  className="w-4 h-4 text-orange-600 rounded border-gray-400 focus:ring-orange-500 cursor-pointer"
-                />
-                Electrical
-              </label>
-            </div>
           </div>
-        </div>
-
-        {/* 2. NATURE OF FAILURE */}
-        <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm">
-          <div className="flex items-center justify-between border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                2. Nature of Failure
-              </span>
-            </div>
-          </div>
-
-          <textarea
-            rows={3}
-            placeholder="Describe the nature of failure in detail..."
-            className="w-full border border-gray-300 p-3 rounded-lg text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-gray-50/40 focus:bg-white resize-y transition-all"
-            value={natureOfFailure.description}
-            onChange={(e) => setNatureOfFailure((prev) => ({ ...prev, description: e.target.value }))}
-          />
-
-          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 pt-2 text-xs">
-            <span className="text-gray-500 italic">Signature required by Shift Incharge upon verification</span>
-            <div className="flex items-center gap-3 self-end sm:self-auto">
-              <span className="font-bold text-gray-800">Incharge Approval:</span>
-              {natureOfFailure.inchargeSignature ? (
-                <div className="inline-flex items-center gap-1.5 bg-green-50 px-3.5 py-1.5 border border-green-300 rounded-lg">
-                  <CheckCircle2 className="w-4 h-4 text-green-600" />
-                  <span className="text-[11px] font-bold text-green-700 uppercase tracking-wider">
-                    {natureOfFailure.inchargeSignature}
-                  </span>
-                </div>
-              ) : isShiftIncharge ? (
-                <button
-                  type="button"
-                  onClick={handleApproveIncharge}
-                  className="bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-4 py-2 rounded-lg shadow hover:shadow-md transition-all uppercase tracking-wider cursor-pointer"
-                >
-                  Approve Sign
-                </button>
-              ) : (
-                <span className="text-gray-400 text-xs font-semibold bg-gray-100 px-3 py-1.5 rounded-lg border border-gray-200">
-                  Pending Shift Incharge
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 3 & 4. OBSERVATION & CORRECTIVE ACTION */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Observation */}
-          <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row justify-between sm:items-center border-b border-gray-200 pb-2 gap-2">
+        ) : (
+          <>
+            {/* 1. BASIC INFORMATION & CATEGORY */}
+            <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-5 shadow-sm">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
                   <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                    3. Maintenance Observation
+                    1. Basic Information
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-gray-700 text-xs">Start Time:</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs sm:text-sm">
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Plant Name</label>
                   <input
                     type="text"
-                    placeholder="e.g. 6:50 pm"
-                    className="border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-medium w-28 text-center bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none"
-                    value={observation.workStartTime}
-                    onChange={(e) => setObservation((prev) => ({ ...prev, workStartTime: e.target.value }))}
+                    placeholder="e.g. MS - IV"
+                    className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
+                    value={basicInfo.plantName}
+                    onChange={(e) => handleBasicInfoChange("plantName", e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Line No</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. MV-201 / V.W. 2084 - Ist"
+                    className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
+                    value={basicInfo.lineNo}
+                    onChange={(e) => handleBasicInfoChange("lineNo", e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Machine No</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. CM - 261"
+                    className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
+                    value={basicInfo.machineNo}
+                    onChange={(e) => handleBasicInfoChange("machineNo", e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Date</label>
+                  <input
+                    type="date"
+                    className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all cursor-pointer"
+                    value={basicInfo.date}
+                    onChange={(e) => handleBasicInfoChange("date", e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Shift</label>
+                  <select
+                    className="border border-gray-300 rounded-lg p-2.5 font-semibold bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all cursor-pointer"
+                    value={basicInfo.shift}
+                    onChange={(e) => handleBasicInfoChange("shift", e.target.value)}
+                  >
+                    <option value="I">Shift I</option>
+                    <option value="II">Shift II</option>
+                    <option value="III">Shift III</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-gray-700 uppercase tracking-wider text-[11px]">Breakdown Time</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 6:40 pm"
+                    className="border border-gray-300 rounded-lg p-2.5 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 outline-none transition-all"
+                    value={basicInfo.time}
+                    onChange={(e) => handleBasicInfoChange("time", e.target.value)}
                   />
                 </div>
               </div>
-              <textarea
-                rows={3}
-                placeholder="Record technical team observations..."
-                className="w-full border border-gray-300 p-3 rounded-lg text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-gray-50/40 focus:bg-white resize-y transition-all"
-                value={observation.description}
-                onChange={(e) => setObservation((prev) => ({ ...prev, description: e.target.value }))}
-              />
-            </div>
-          </div>
 
-          {/* Corrective Action */}
-          <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row justify-between sm:items-center border-b border-gray-200 pb-2 gap-2">
+              <div className="flex flex-wrap items-center gap-6 pt-3 border-t border-gray-200">
+                <span className="font-bold text-gray-800 text-xs uppercase tracking-wider">
+                  Category of Complaint:
+                </span>
+                <div className="flex items-center gap-6">
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-gray-800 select-none">
+                    <input
+                      type="checkbox"
+                      checked={basicInfo.category.mechanical}
+                      onChange={() => handleCategoryChange("mechanical")}
+                      className="w-4 h-4 text-orange-600 rounded border-gray-400 focus:ring-orange-500 cursor-pointer"
+                    />
+                    Mechanical
+                  </label>
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-gray-800 select-none">
+                    <input
+                      type="checkbox"
+                      checked={basicInfo.category.electrical}
+                      onChange={() => handleCategoryChange("electrical")}
+                      className="w-4 h-4 text-orange-600 rounded border-gray-400 focus:ring-orange-500 cursor-pointer"
+                    />
+                    Electrical
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. NATURE OF FAILURE */}
+            <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
                   <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                    4. Corrective Action
+                    2. Nature of Failure
                   </span>
                 </div>
-                <div className="inline-flex rounded-lg border border-gray-300 p-0.5 bg-gray-100 overflow-hidden self-start sm:self-auto">
-                  {["Electrical", "Mechanical", "Service"].map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setCorrectiveAction((prev) => ({ ...prev, actionType: type }))}
-                      className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
-                        correctiveAction.actionType === type
-                          ? "bg-orange-500 text-white shadow-sm"
-                          : "text-gray-700 hover:text-gray-900"
-                      }`}
-                    >
-                      {type}
-                    </button>
-                  ))}
-                </div>
               </div>
+
               <textarea
                 rows={3}
-                placeholder="Details of corrective action implemented..."
+                placeholder="Describe the nature of failure in detail..."
                 className="w-full border border-gray-300 p-3 rounded-lg text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-gray-50/40 focus:bg-white resize-y transition-all"
-                value={correctiveAction.description}
-                onChange={(e) => setCorrectiveAction((prev) => ({ ...prev, description: e.target.value }))}
+                value={natureOfFailure.description}
+                onChange={(e) => setNatureOfFailure((prev) => ({ ...prev, description: e.target.value }))}
               />
-            </div>
-          </div>
-        </div>
 
-        {/* 5. WORK COMPLETED & MACHINE PERFORMANCE (PE APPROVALS) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Work Completed */}
-          <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-            <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                5. Work Completed Status
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Completion Date</label>
-                <input
-                  type="date"
-                  className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
-                  value={workCompleted.date}
-                  onChange={(e) => setWorkCompleted((prev) => ({ ...prev, date: e.target.value }))}
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Completion Time</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 7:05 pm"
-                  className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
-                  value={workCompleted.time}
-                  onChange={(e) => setWorkCompleted((prev) => ({ ...prev, time: e.target.value }))}
-                />
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-gray-100 flex flex-col gap-2">
-              <span className="font-bold text-gray-700 text-xs uppercase tracking-wider">Production Engineer Sign</span>
-              {workCompleted.signature ? (
-                <div className="flex items-center justify-between bg-green-50 p-2.5 border border-green-300 rounded-lg">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-green-600" />
-                    <span className="text-xs font-black text-gray-900 uppercase">
-                      Approved by {workCompleted.signature}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-bold text-green-700 uppercase tracking-widest bg-green-200/50 px-2 py-0.5 rounded">
-                    Verified
-                  </span>
-                </div>
-              ) : isPE ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleApprovePeWork}
-                    className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2 rounded-lg shadow uppercase tracking-wider cursor-pointer transition-all"
-                  >
-                    Approve as PE
-                  </button>
-                  {workCompleted.assignedPe && (
-                    <span className="text-[11px] text-gray-500 font-semibold uppercase">
-                      (Assigned: {workCompleted.assignedPe})
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 pt-2 text-xs">
+                <span className="text-gray-500 italic">Signature required by Shift Incharge upon verification</span>
+                <div className="flex items-center gap-3 self-end sm:self-auto">
+                  <span className="font-bold text-gray-800">Incharge Approval:</span>
+                  {natureOfFailure.inchargeSignature ? (
+                    <div className="inline-flex items-center gap-1.5 bg-green-50 px-3.5 py-1.5 border border-green-300 rounded-lg">
+                      <CheckCircle2 className="w-4 h-4 text-green-600" />
+                      <span className="text-[11px] font-bold text-green-700 uppercase tracking-wider">
+                        {natureOfFailure.inchargeSignature}
+                      </span>
+                    </div>
+                  ) : isShiftIncharge ? (
+                    <button
+                      type="button"
+                      onClick={handleApproveIncharge}
+                      className="bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-4 py-2 rounded-lg shadow hover:shadow-md transition-all uppercase tracking-wider cursor-pointer"
+                    >
+                      Approve Sign
+                    </button>
+                  ) : (
+                    <span className="text-gray-400 text-xs font-semibold bg-gray-100 px-3 py-1.5 rounded-lg border border-gray-200">
+                      Pending Shift Incharge
                     </span>
                   )}
                 </div>
-              ) : (
-                <select
-                  className="w-full bg-gray-50/50 border border-gray-300 p-2 rounded-lg font-bold text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 cursor-pointer"
-                  value={workCompleted.assignedPe || ""}
-                  onChange={(e) => setWorkCompleted((prev) => ({ ...prev, assignedPe: e.target.value }))}
-                >
-                  <option value="">-- Assign Production Engineer --</option>
-                  {peUsers.map((pe, pIdx) => {
-                    const uname = pe.username || pe.employeeId || pe.name;
-                    return (
-                      <option key={`work-pe-${uname}-${pIdx}`} value={uname}>
-                        {uname.toUpperCase()}
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
-            </div>
-          </div>
-
-          {/* Performance Report */}
-          <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-            <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                6. Machine Performance Report
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Verification Date</label>
-                <input
-                  type="date"
-                  className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
-                  value={performanceReport.date}
-                  onChange={(e) => setPerformanceReport((prev) => ({ ...prev, date: e.target.value }))}
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Verification Time</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 7:00 pm"
-                  className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
-                  value={performanceReport.time}
-                  onChange={(e) => setPerformanceReport((prev) => ({ ...prev, time: e.target.value }))}
-                />
               </div>
             </div>
 
-            <div className="pt-3 border-t border-gray-100 flex flex-col gap-2">
-              <span className="font-bold text-gray-700 text-xs uppercase tracking-wider">Production Engineer Sign</span>
-              {performanceReport.signature ? (
-                <div className="flex items-center justify-between bg-green-50 p-2.5 border border-green-300 rounded-lg">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-green-600" />
-                    <span className="text-xs font-black text-gray-900 uppercase">
-                      Approved by {performanceReport.signature}
-                    </span>
+            {/* 3 & 4. OBSERVATION & CORRECTIVE ACTION */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Observation */}
+              <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row justify-between sm:items-center border-b border-gray-200 pb-2 gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                      <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                        3. Maintenance Observation
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-gray-700 text-xs">Start Time:</span>
+                      <input
+                        type="text"
+                        placeholder="e.g. 6:50 pm"
+                        className="border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-medium w-28 text-center bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none"
+                        value={observation.workStartTime}
+                        onChange={(e) => setObservation((prev) => ({ ...prev, workStartTime: e.target.value }))}
+                      />
+                    </div>
                   </div>
-                  <span className="text-[10px] font-bold text-green-700 uppercase tracking-widest bg-green-200/50 px-2 py-0.5 rounded">
-                    Verified
+                  <textarea
+                    rows={3}
+                    placeholder="Record technical team observations..."
+                    className="w-full border border-gray-300 p-3 rounded-lg text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-gray-50/40 focus:bg-white resize-y transition-all"
+                    value={observation.description}
+                    onChange={(e) => setObservation((prev) => ({ ...prev, description: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              {/* Corrective Action */}
+              <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-3 shadow-sm flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row justify-between sm:items-center border-b border-gray-200 pb-2 gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                      <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                        4. Corrective Action
+                      </span>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-gray-300 p-0.5 bg-gray-100 overflow-hidden self-start sm:self-auto">
+                      {["Electrical", "Mechanical", "Service"].map((type) => (
+                        <button
+                          key={type}
+                          type="button"
+                          onClick={() => setCorrectiveAction((prev) => ({ ...prev, actionType: type }))}
+                          className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
+                            correctiveAction.actionType === type
+                              ? "bg-orange-500 text-white shadow-sm"
+                              : "text-gray-700 hover:text-gray-900"
+                          }`}
+                        >
+                          {type}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    placeholder="Details of corrective action implemented..."
+                    className="w-full border border-gray-300 p-3 rounded-lg text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-gray-50/40 focus:bg-white resize-y transition-all"
+                    value={correctiveAction.description}
+                    onChange={(e) => setCorrectiveAction((prev) => ({ ...prev, description: e.target.value }))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 5. WORK COMPLETED & MACHINE PERFORMANCE (PE APPROVALS) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Work Completed */}
+              <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
+                <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                  <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                    5. Work Completed Status
                   </span>
                 </div>
-              ) : isPE ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleApprovePePerformance}
-                    className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2 rounded-lg shadow uppercase tracking-wider cursor-pointer transition-all"
-                  >
-                    Approve as PE
-                  </button>
-                  {performanceReport.assignedPe && (
-                    <span className="text-[11px] text-gray-500 font-semibold uppercase">
-                      (Assigned: {performanceReport.assignedPe})
-                    </span>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Completion Date</label>
+                    <input
+                      type="date"
+                      className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
+                      value={workCompleted.date}
+                      onChange={(e) => setWorkCompleted((prev) => ({ ...prev, date: e.target.value }))}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Completion Time</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 7:05 pm"
+                      className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
+                      value={workCompleted.time}
+                      onChange={(e) => setWorkCompleted((prev) => ({ ...prev, time: e.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-gray-100 flex flex-col gap-2">
+                  <span className="font-bold text-gray-700 text-xs uppercase tracking-wider">Production Engineer Sign</span>
+                  {workCompleted.signature ? (
+                    <div className="flex items-center justify-between bg-green-50 p-2.5 border border-green-300 rounded-lg">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-green-600" />
+                        <span className="text-xs font-black text-gray-900 uppercase">
+                          Approved by {workCompleted.signature}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold text-green-700 uppercase tracking-widest bg-green-200/50 px-2 py-0.5 rounded">
+                        Verified
+                      </span>
+                    </div>
+                  ) : isPE ? (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleApprovePeWork}
+                        className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2 rounded-lg shadow uppercase tracking-wider cursor-pointer transition-all"
+                      >
+                        Approve as PE
+                      </button>
+                      {workCompleted.assignedPe && (
+                        <span className="text-[11px] text-gray-500 font-semibold uppercase">
+                          (Assigned: {workCompleted.assignedPe})
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      className="w-full bg-gray-50/50 border border-gray-300 p-2 rounded-lg font-bold text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 cursor-pointer"
+                      value={workCompleted.assignedPe || ""}
+                      onChange={(e) => setWorkCompleted((prev) => ({ ...prev, assignedPe: e.target.value }))}
+                    >
+                      <option value="">-- Assign Production Engineer --</option>
+                      {peUsers.map((pe, pIdx) => {
+                        const uname = pe.username || pe.employeeId || pe.name;
+                        return (
+                          <option key={`work-pe-${uname}-${pIdx}`} value={uname}>
+                            {uname.toUpperCase()}
+                          </option>
+                        );
+                      })}
+                    </select>
                   )}
                 </div>
-              ) : (
-                <select
-                  className="w-full bg-gray-50/50 border border-gray-300 p-2 rounded-lg font-bold text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 cursor-pointer"
-                  value={performanceReport.assignedPe || ""}
-                  onChange={(e) => setPerformanceReport((prev) => ({ ...prev, assignedPe: e.target.value }))}
-                >
-                  <option value="">-- Assign Production Engineer --</option>
-                  {peUsers.map((pe, pIdx) => {
-                    const uname = pe.username || pe.employeeId || pe.name;
-                    return (
-                      <option key={`perf-pe-${uname}-${pIdx}`} value={uname}>
-                        {uname.toUpperCase()}
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
-            </div>
-          </div>
-        </div>
+              </div>
 
-        {/* 6. TIME LOSS IN MINUTES TABLE */}
-        <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                7. Time Loss in Minutes
-              </span>
-            </div>
-            <span className="text-xs text-gray-500 font-medium">Recorded down-time segments</span>
-          </div>
+              {/* Performance Report */}
+              <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
+                <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                  <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                    6. Machine Performance Report
+                  </span>
+                </div>
 
-          <div className="overflow-x-auto border border-gray-200 rounded-lg">
-            <table className="w-full border-collapse text-xs text-center min-w-[620px]">
-              <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200">
-                <tr>
-                  <th className="p-2.5 w-32 bg-gray-50 text-left font-extrabold uppercase tracking-wider text-[11px]">Metric</th>
-                  <th className="p-2.5 border-l border-gray-200">TD</th>
-                  <th className="p-2.5 border-l border-gray-200">WM</th>
-                  <th className="p-2.5 border-l border-gray-200">SS</th>
-                  <th className="p-2.5 border-l border-gray-200">SP</th>
-                  <th className="p-2.5 border-l border-gray-200">OT</th>
-                  <th className="p-2.5 border-l border-gray-200 bg-orange-50 text-orange-950 font-black">AT</th>
-                  <th className="p-2.5 border-l border-gray-200 bg-red-50 text-red-950 font-black">TT</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                <tr className="hover:bg-gray-50/50 transition-colors">
-                  <td className="p-2 font-bold text-left bg-gray-50/80 text-gray-700">From</td>
-                  {timeLossCols.map((col) => (
-                    <td key={`from-${col}`} className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="HH:MM"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-medium focus:bg-white rounded"
-                        value={timeLoss.from[col]}
-                        onChange={(e) => handleTimeLossChange("from", col, e.target.value)}
-                      />
-                    </td>
-                  ))}
-                </tr>
-                <tr className="hover:bg-gray-50/50 transition-colors">
-                  <td className="p-2 font-bold text-left bg-gray-50/80 text-gray-700">To</td>
-                  {timeLossCols.map((col) => (
-                    <td key={`to-${col}`} className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="HH:MM"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-medium focus:bg-white rounded"
-                        value={timeLoss.to[col]}
-                        onChange={(e) => handleTimeLossChange("to", col, e.target.value)}
-                      />
-                    </td>
-                  ))}
-                </tr>
-                <tr className="bg-orange-50/30 font-semibold">
-                  <td className="p-2 font-bold text-left bg-gray-100 text-gray-900">Time Loss (Mins)</td>
-                  {timeLossCols.map((col) => (
-                    <td key={`tl-${col}`} className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="0"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-black text-gray-900 focus:bg-white rounded"
-                        value={timeLoss.timeLoss[col]}
-                        onChange={(e) => handleTimeLossChange("timeLoss", col, e.target.value)}
-                      />
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Verification Date</label>
+                    <input
+                      type="date"
+                      className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
+                      value={performanceReport.date}
+                      onChange={(e) => setPerformanceReport((prev) => ({ ...prev, date: e.target.value }))}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-bold text-gray-700 uppercase tracking-wider text-[10px]">Verification Time</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 7:00 pm"
+                      className="border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
+                      value={performanceReport.time}
+                      onChange={(e) => setPerformanceReport((prev) => ({ ...prev, time: e.target.value }))}
+                    />
+                  </div>
+                </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 text-xs">
-            <span className="font-bold text-gray-800 uppercase tracking-wider whitespace-nowrap">Details of OT:</span>
-            <input
-              type="text"
-              placeholder="Enter details of OT (if applicable)..."
-              className="flex-1 border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
-              value={timeLoss.detailsOfOt}
-              onChange={(e) => setTimeLoss((prev) => ({ ...prev, detailsOfOt: e.target.value }))}
-            />
-          </div>
-        </div>
-
-        {/* 7. WORK ATTENDED BY TABLE */}
-        <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                8. Work Attended By
-              </span>
-              <span className="text-[11px] bg-orange-100 text-orange-800 px-2.5 py-0.5 rounded-full font-bold">
-                {workers.length} {workers.length === 1 ? "Staff" : "Staff Members"}
-              </span>
+                <div className="pt-3 border-t border-gray-100 flex flex-col gap-2">
+                  <span className="font-bold text-gray-700 text-xs uppercase tracking-wider">Production Engineer Sign</span>
+                  {performanceReport.signature ? (
+                    <div className="flex items-center justify-between bg-green-50 p-2.5 border border-green-300 rounded-lg">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-green-600" />
+                        <span className="text-xs font-black text-gray-900 uppercase">
+                          Approved by {performanceReport.signature}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold text-green-700 uppercase tracking-widest bg-green-200/50 px-2 py-0.5 rounded">
+                        Verified
+                      </span>
+                    </div>
+                  ) : isPE ? (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleApprovePePerformance}
+                        className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2 rounded-lg shadow uppercase tracking-wider cursor-pointer transition-all"
+                      >
+                        Approve as PE
+                      </button>
+                      {performanceReport.assignedPe && (
+                        <span className="text-[11px] text-gray-500 font-semibold uppercase">
+                          (Assigned: {performanceReport.assignedPe})
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      className="w-full bg-gray-50/50 border border-gray-300 p-2 rounded-lg font-bold text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 cursor-pointer"
+                      value={performanceReport.assignedPe || ""}
+                      onChange={(e) => setPerformanceReport((prev) => ({ ...prev, assignedPe: e.target.value }))}
+                    >
+                      <option value="">-- Assign Production Engineer --</option>
+                      {peUsers.map((pe, pIdx) => {
+                        const uname = pe.username || pe.employeeId || pe.name;
+                        return (
+                          <option key={`perf-pe-${uname}-${pIdx}`} value={uname}>
+                            {uname.toUpperCase()}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
+            {/* 6. TIME LOSS IN MINUTES TABLE */}
+            <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-gray-200 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                  <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                    7. Time Loss in Minutes
+                  </span>
+                </div>
+                <span className="text-xs text-gray-500 font-medium">Recorded down-time segments</span>
+              </div>
+
+              <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                <table className="w-full border-collapse text-xs text-center min-w-[620px]">
+                  <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200">
+                    <tr>
+                      <th className="p-2.5 w-32 bg-gray-50 text-left font-extrabold uppercase tracking-wider text-[11px]">Metric</th>
+                      <th className="p-2.5 border-l border-gray-200">TD</th>
+                      <th className="p-2.5 border-l border-gray-200">WM</th>
+                      <th className="p-2.5 border-l border-gray-200">SS</th>
+                      <th className="p-2.5 border-l border-gray-200">SP</th>
+                      <th className="p-2.5 border-l border-gray-200">OT</th>
+                      <th className="p-2.5 border-l border-gray-200 bg-orange-50 text-orange-950 font-black">AT</th>
+                      <th className="p-2.5 border-l border-gray-200 bg-red-50 text-red-950 font-black">TT</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    <tr className="hover:bg-gray-50/50 transition-colors">
+                      <td className="p-2 font-bold text-left bg-gray-50/80 text-gray-700">From</td>
+                      {timeLossCols.map((col) => (
+                        <td key={`from-${col}`} className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="HH:MM"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-medium focus:bg-white rounded"
+                            value={timeLoss.from[col]}
+                            onChange={(e) => handleTimeLossChange("from", col, e.target.value)}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="hover:bg-gray-50/50 transition-colors">
+                      <td className="p-2 font-bold text-left bg-gray-50/80 text-gray-700">To</td>
+                      {timeLossCols.map((col) => (
+                        <td key={`to-${col}`} className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="HH:MM"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-medium focus:bg-white rounded"
+                            value={timeLoss.to[col]}
+                            onChange={(e) => handleTimeLossChange("to", col, e.target.value)}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="bg-orange-50/30 font-semibold">
+                      <td className="p-2 font-bold text-left bg-gray-100 text-gray-900">Time Loss (Mins)</td>
+                      {timeLossCols.map((col) => (
+                        <td key={`tl-${col}`} className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="0"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-1 font-black text-gray-900 focus:bg-white rounded"
+                            value={timeLoss.timeLoss[col]}
+                            onChange={(e) => handleTimeLossChange("timeLoss", col, e.target.value)}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 text-xs">
+                <span className="font-bold text-gray-800 uppercase tracking-wider whitespace-nowrap">Details of OT:</span>
+                <input
+                  type="text"
+                  placeholder="Enter details of OT (if applicable)..."
+                  className="flex-1 border border-gray-300 rounded-lg p-2 font-medium bg-gray-50/50 focus:bg-white focus:border-orange-500 outline-none transition-all"
+                  value={timeLoss.detailsOfOt}
+                  onChange={(e) => setTimeLoss((prev) => ({ ...prev, detailsOfOt: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            {/* 7. WORK ATTENDED BY TABLE */}
+            <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-gray-200 pb-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                  <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                    8. Work Attended By
+                  </span>
+                  <span className="text-[11px] bg-orange-100 text-orange-800 px-2.5 py-0.5 rounded-full font-bold">
+                    {workers.length} {workers.length === 1 ? "Staff" : "Staff Members"}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 self-end sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={handleAddWorker}
+                    className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Member
+                  </button>
+                  {workers.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveWorker}
+                      className="inline-flex items-center gap-1.5 bg-gray-600 hover:bg-gray-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                <table className="w-full border-collapse text-xs text-center min-w-[640px]">
+                  <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200 uppercase tracking-wider text-[11px]">
+                    <tr>
+                      <th className="p-2.5 w-[18%]">EMP. NO.</th>
+                      <th className="p-2.5 text-left px-3 w-[36%] border-l border-gray-200">EMPLOYEE NAME</th>
+                      <th className="p-2.5 w-[15%] border-l border-gray-200">FROM</th>
+                      <th className="p-2.5 w-[15%] border-l border-gray-200">TO</th>
+                      <th className="p-2.5 w-[16%] border-l border-gray-200">TIME</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {workers.map((w, idx) => (
+                      <tr key={`worker-${idx}`} className="hover:bg-gray-50/50 transition-colors">
+                        <td className="p-1">
+                          <input
+                            type="text"
+                            placeholder="EMP No"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={w.empNo}
+                            onChange={(e) => handleWorkerChange(idx, "empNo", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="Employee Name"
+                            className="w-full text-left px-3 outline-none bg-transparent py-1.5 font-medium focus:bg-white rounded"
+                            value={w.employeeName}
+                            onChange={(e) => handleWorkerChange(idx, "employeeName", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="HH:MM"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={w.from}
+                            onChange={(e) => handleWorkerChange(idx, "from", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="HH:MM"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={w.to}
+                            onChange={(e) => handleWorkerChange(idx, "to", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="Time"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={w.time}
+                            onChange={(e) => handleWorkerChange(idx, "time", e.target.value)}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 8. SPARES CONSUMED TABLE */}
+            <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-gray-200 pb-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                  <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
+                    9. Spares Consumed
+                  </span>
+                  <span className="text-[11px] bg-orange-100 text-orange-800 px-2.5 py-0.5 rounded-full font-bold">
+                    {spares.length} {spares.length === 1 ? "Item" : "Items"}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 self-end sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={handleAddSpare}
+                    className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Spare
+                  </button>
+                  {spares.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveSpare}
+                      className="inline-flex items-center gap-1.5 bg-gray-600 hover:bg-gray-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                <table className="w-full border-collapse text-xs text-center min-w-[640px]">
+                  <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200 uppercase tracking-wider text-[11px]">
+                    <tr>
+                      <th className="p-2.5 w-[12%]">SL. NO.</th>
+                      <th className="p-2.5 w-[24%] border-l border-gray-200">ITEM CODE</th>
+                      <th className="p-2.5 text-left px-3 w-[44%] border-l border-gray-200">DESCRIPTION</th>
+                      <th className="p-2.5 w-[20%] border-l border-gray-200">QUANTITY</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {spares.map((s, idx) => (
+                      <tr key={`spare-${idx}`} className="hover:bg-gray-50/50 transition-colors">
+                        <td className="p-2 font-bold text-gray-600 bg-gray-50/50">{idx + 1}</td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="Item Code"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={s.itemCode}
+                            onChange={(e) => handleSpareChange(idx, "itemCode", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="Description of spare"
+                            className="w-full text-left px-3 outline-none bg-transparent py-1.5 font-medium focus:bg-white rounded"
+                            value={s.description}
+                            onChange={(e) => handleSpareChange(idx, "description", e.target.value)}
+                          />
+                        </td>
+                        <td className="p-1 border-l border-gray-200">
+                          <input
+                            type="text"
+                            placeholder="Qty"
+                            className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
+                            value={s.quantity}
+                            onChange={(e) => handleSpareChange(idx, "quantity", e.target.value)}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 9. LEGEND FOR ABBREVIATIONS */}
+            <div className="bg-gray-50/60 rounded-xl border border-gray-200 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-gray-700">
+                <Info className="w-4 h-4 text-orange-500" />
+                <span className="font-extrabold text-xs uppercase tracking-wider">
+                  Legend for Abbreviations
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 text-[11px] text-gray-600">
+                <div><strong className="text-gray-900">TD:</strong> Transition Delay</div>
+                <div><strong className="text-gray-900">WM:</strong> Manpower Shortage</div>
+                <div><strong className="text-gray-900">SS:</strong> Delay in Stores Services</div>
+                <div><strong className="text-gray-900">SP:</strong> Down for Spares</div>
+                <div><strong className="text-gray-900">OT:</strong> Others</div>
+                <div><strong className="text-gray-900">AT:</strong> Actual Time (Worked)</div>
+                <div><strong className="text-gray-900">TT:</strong> Total Down Time</div>
+              </div>
+            </div>
+
+            {/* 10. FOOTER & SUBMIT BUTTON */}
+            <div className="flex flex-col sm:flex-row justify-between items-center pt-5 border-t border-gray-200 gap-4">
+              <div className="text-xs text-gray-500 font-semibold text-center sm:text-left">
+                <span>Form Ref: {qfValue}</span>
+              </div>
+
               <button
                 type="button"
-                onClick={handleAddWorker}
-                className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="w-full sm:w-auto bg-orange-500 hover:bg-orange-600 disabled:bg-gray-400 text-white px-8 py-3.5 rounded-xl font-black transition-all shadow-lg hover:shadow-orange-500/25 cursor-pointer uppercase tracking-wider text-xs sm:text-sm active:scale-95"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Member
+                {isSaving
+                  ? "Saving Report..."
+                  : isEditMode && isMaintenance
+                  ? "Submit Maintenance Action"
+                  : isPE
+                  ? "Submit PE Approval"
+                  : "Submit For Verification"}
               </button>
-              {workers.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleRemoveWorker}
-                  className="inline-flex items-center gap-1.5 bg-gray-600 hover:bg-gray-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
-                >
-                  <Minus className="w-3.5 h-3.5" /> Remove
-                </button>
-              )}
             </div>
-          </div>
-
-          <div className="overflow-x-auto border border-gray-200 rounded-lg">
-            <table className="w-full border-collapse text-xs text-center min-w-[640px]">
-              <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200 uppercase tracking-wider text-[11px]">
-                <tr>
-                  <th className="p-2.5 w-[18%]">EMP. NO.</th>
-                  <th className="p-2.5 text-left px-3 w-[36%] border-l border-gray-200">EMPLOYEE NAME</th>
-                  <th className="p-2.5 w-[15%] border-l border-gray-200">FROM</th>
-                  <th className="p-2.5 w-[15%] border-l border-gray-200">TO</th>
-                  <th className="p-2.5 w-[16%] border-l border-gray-200">TIME</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {workers.map((w, idx) => (
-                  <tr key={`worker-${idx}`} className="hover:bg-gray-50/50 transition-colors">
-                    <td className="p-1">
-                      <input
-                        type="text"
-                        placeholder="EMP No"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={w.empNo}
-                        onChange={(e) => handleWorkerChange(idx, "empNo", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="Employee Name"
-                        className="w-full text-left px-3 outline-none bg-transparent py-1.5 font-medium focus:bg-white rounded"
-                        value={w.employeeName}
-                        onChange={(e) => handleWorkerChange(idx, "employeeName", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="HH:MM"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={w.from}
-                        onChange={(e) => handleWorkerChange(idx, "from", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="HH:MM"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={w.to}
-                        onChange={(e) => handleWorkerChange(idx, "to", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="Time"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={w.time}
-                        onChange={(e) => handleWorkerChange(idx, "time", e.target.value)}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* 8. SPARES CONSUMED TABLE */}
-        <div className="bg-white rounded-xl border border-gray-300 p-5 space-y-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-              <span className="font-extrabold text-gray-900 text-xs sm:text-sm uppercase tracking-wide">
-                9. Spares Consumed
-              </span>
-              <span className="text-[11px] bg-orange-100 text-orange-800 px-2.5 py-0.5 rounded-full font-bold">
-                {spares.length} {spares.length === 1 ? "Item" : "Items"}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 self-end sm:self-auto">
-              <button
-                type="button"
-                onClick={handleAddSpare}
-                className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Spare
-              </button>
-              {spares.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleRemoveSpare}
-                  className="inline-flex items-center gap-1.5 bg-gray-600 hover:bg-gray-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-all shadow hover:shadow-md cursor-pointer"
-                >
-                  <Minus className="w-3.5 h-3.5" /> Remove
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-x-auto border border-gray-200 rounded-lg">
-            <table className="w-full border-collapse text-xs text-center min-w-[640px]">
-              <thead className="bg-gray-100/80 font-bold text-gray-800 border-b border-gray-200 uppercase tracking-wider text-[11px]">
-                <tr>
-                  <th className="p-2.5 w-[12%]">SL. NO.</th>
-                  <th className="p-2.5 w-[24%] border-l border-gray-200">ITEM CODE</th>
-                  <th className="p-2.5 text-left px-3 w-[44%] border-l border-gray-200">DESCRIPTION</th>
-                  <th className="p-2.5 w-[20%] border-l border-gray-200">QUANTITY</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {spares.map((s, idx) => (
-                  <tr key={`spare-${idx}`} className="hover:bg-gray-50/50 transition-colors">
-                    <td className="p-2 font-bold text-gray-600 bg-gray-50/50">{idx + 1}</td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="Item Code"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={s.itemCode}
-                        onChange={(e) => handleSpareChange(idx, "itemCode", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="Description of spare"
-                        className="w-full text-left px-3 outline-none bg-transparent py-1.5 font-medium focus:bg-white rounded"
-                        value={s.description}
-                        onChange={(e) => handleSpareChange(idx, "description", e.target.value)}
-                      />
-                    </td>
-                    <td className="p-1 border-l border-gray-200">
-                      <input
-                        type="text"
-                        placeholder="Qty"
-                        className="w-full text-center outline-none bg-transparent py-1.5 px-2 font-medium focus:bg-white rounded"
-                        value={s.quantity}
-                        onChange={(e) => handleSpareChange(idx, "quantity", e.target.value)}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* 9. LEGEND FOR ABBREVIATIONS */}
-        <div className="bg-gray-50/60 rounded-xl border border-gray-200 p-4 space-y-2.5">
-          <div className="flex items-center gap-1.5 text-gray-700">
-            <Info className="w-4 h-4 text-orange-500" />
-            <span className="font-extrabold text-xs uppercase tracking-wider">
-              Legend for Abbreviations
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 text-[11px] text-gray-600">
-            <div><strong className="text-gray-900">TD:</strong> Transition Delay</div>
-            <div><strong className="text-gray-900">WM:</strong> Manpower Shortage</div>
-            <div><strong className="text-gray-900">SS:</strong> Delay in Stores Services</div>
-            <div><strong className="text-gray-900">SP:</strong> Down for Spares</div>
-            <div><strong className="text-gray-900">OT:</strong> Others</div>
-            <div><strong className="text-gray-900">AT:</strong> Actual Time (Worked)</div>
-            <div><strong className="text-gray-900">TT:</strong> Total Down Time</div>
-          </div>
-        </div>
-
-        {/* 10. FOOTER & SUBMIT BUTTON */}
-        <div className="flex flex-col sm:flex-row justify-between items-center pt-5 border-t border-gray-200 gap-4">
-          <div className="text-xs text-gray-500 font-semibold text-center sm:text-left">
-            <span>Form Ref: {qfValue}</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={isSaving}
-            className="w-full sm:w-auto bg-orange-500 hover:bg-orange-600 disabled:bg-gray-400 text-white px-8 py-3.5 rounded-xl font-black transition-all shadow-lg hover:shadow-orange-500/25 cursor-pointer uppercase tracking-wider text-xs sm:text-sm active:scale-95"
-          >
-            {isSaving ? "Saving Report..." : isPE ? "Submit PE Approval" : "Submit For Verification"}
-          </button>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

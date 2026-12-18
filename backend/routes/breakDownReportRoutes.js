@@ -43,9 +43,9 @@ router.put('/breakdown-intimation-report/admin/update', updateAdminBreakdownReco
 router.get('/qf-values', getFormSettings);
 router.put('/qf-values', updateFormSettings);
 router.get('/qf-values/history/:formName', getFormQfHistory);
-router.get('/maintenance/pending', getMaintenancePendingReports);
-router.get('/maintenance/monitor', getMaintenanceMonitorReports);
-router.get('/:id', getBreakdownIntimationReportById);
-router.put('/:id', updateBreakdownIntimationReport);
+router.get('/breakdown-intimation-report/maintenance/pending', getMaintenancePendingReports);
+router.get('/breakdown-intimation-report/maintenance/monitor', getMaintenanceMonitorReports);
+router.get('/breakdown-intimation-report/:id', getBreakdownIntimationReportById);
+router.put('/breakdown-intimation-report/:id', updateBreakdownIntimationReport);
 
 module.exports = router;

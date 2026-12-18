@@ -208,6 +208,22 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["shiftmanager"]}><ShiftManager /></ProtectedRoute>
             } />
+          <Route
+            path="/maintenancesupervisor/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancesupervisor"]}>
+                <MaintenanceSupervisor />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/maintenancehof/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancehof"]}>
+                <MaintenanceHof />
+              </ProtectedRoute>
+            }
+          />
  <Route
   path="/maintenancesupervisor/:shopId/breakdown-intimation-service-report/:reportId"
   element={

@@ -18,6 +18,8 @@ import ShiftManager from "./pages/ShiftManager.jsx";
 import QCSupervisor from "./pages/QCSupervisor.jsx";
 import MaintenanceSupervisor from "./pages/MaintenanceSupervisor.jsx";
 import MaintenanceHof from "./pages/MaintenanceHof.jsx";
+import MaintenanceHod from "./pages/MaintenanceHod.jsx";
+
 function App() {
   return (
     <BrowserRouter>
@@ -45,7 +47,8 @@ function App() {
                   "shiftmanager",
                   "qcsupervisor",
                   "maintenancesupervisor",
-                  "maintenancehof"
+                  "maintenancehof",
+                  "maintenancehod"
                 ]}
               >
                 <MachineShopDashboard />
@@ -120,7 +123,8 @@ function App() {
                   "QC",
                   "shiftmanager",
                   "maintenancesupervisor",
-                  "maintenancehof"
+                  "maintenancehof",
+                  "maintenancehod"
                 ]}
               >
                 <Operator />
@@ -224,23 +228,42 @@ function App() {
               </ProtectedRoute>
             }
           />
- <Route
-  path="/maintenancesupervisor/:shopId/breakdown-intimation-service-report/:reportId"
-  element={
-    <ProtectedRoute allowedRoles={["maintenancesupervisor"]}>
-      <BreakdownIntimationServiceReport />
-    </ProtectedRoute>
-  }
-/>
+          <Route
+            path="/maintenancesupervisor/:shopId/breakdown-intimation-service-report/:reportId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancesupervisor"]}>
+                <BreakdownIntimationServiceReport />
+              </ProtectedRoute>
+            }
+          />
 
-<Route
-  path="/maintenancehof/:shopId/breakdown-intimation-service-report/:reportId"
-  element={
-    <ProtectedRoute allowedRoles={["maintenancehof"]}>
-      <BreakdownIntimationServiceReport />
-    </ProtectedRoute>
-  }
-/>
+          <Route
+            path="/maintenancehof/:shopId/breakdown-intimation-service-report/:reportId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancehof"]}>
+                <BreakdownIntimationServiceReport />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/maintenancehod/:shopId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancehod"]}>
+                <MaintenanceHod />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/maintenancehod/:shopId/breakdown-intimation-service-report/:reportId"
+            element={
+              <ProtectedRoute allowedRoles={["maintenancehod"]}>
+                <BreakdownIntimationServiceReport />
+              </ProtectedRoute>
+            }
+          />
+
           <Route
             path="/unauthorized"
             element={<h1>Unauthorized Access</h1>}

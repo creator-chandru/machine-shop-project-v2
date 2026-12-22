@@ -725,11 +725,49 @@ const updateAdminJigFixtureRecord = async (req, res) => {
     return res.status(500).json({ error: 'Failed to update jig fixture record' });
   }
 };
+
+// Only these roles can read the Jig & Fixture lists
+const allowRoles = (...roles) => (req, res, next) => {
+    const role = String(req.user?.role || '').toLowerCase().replace(/[\s&._-]/g, '');
+    if (!roles.includes(role)) return res.status(403).json({ error: 'Access denied' });
+    next();
+};
+
+const listJigFixture = (pendingOnly) => async (req, res) => {
+    try {
+        const request = new sql.Request();
+        request.input('machineShop', sql.Int, parseInt(req.query.shopId, 10) || 3);
+        const result = await request.query(`
+            SELECT id, lineCode, FORMAT(reportDate, 'yyyy-MM-dd') AS reportDate,
+                   shiftTime, natureOfProblem, actionTakenBy,
+                   shiftInchargeSignature AS inchargeSignature,
+                   CASE
+                     WHEN ISNULL(actionTakenBy, '') = '' THEN 'Pending'
+                     WHEN ISNULL(feedbackGivenBy, '') = '' THEN 'Action Completed'
+                     ELSE 'Completed'
+                   END AS status
+            FROM JigFixtureIssueIntimation
+            WHERE machineShop = @machineShop
+              ${pendingOnly ? "AND ISNULL(actionTakenBy, '') = ''" : ''}
+            ORDER BY reportDate DESC, id DESC
+        `);
+        res.json(result.recordset);
+    } catch (err) {
+        console.error('Error fetching Jig & Fixture list:', err);
+        res.status(500).json({ error: 'Failed to fetch reports' });
+    }
+};
+
+const getPendingJigFixture = listJigFixture(true);
+const getJigFixtureMonitor = listJigFixture(false);
 module.exports = {
     getJigFixtureMachineDetails,
     saveJigFixtureIssue,
     getJigFixtureRecord,
     generateJigFixtureReport,
     getAdminJigFixtureRecords,
-    updateAdminJigFixtureRecord
+    updateAdminJigFixtureRecord,
+    allowRoles,
+    getPendingJigFixture,
+    getJigFixtureMonitor
 };

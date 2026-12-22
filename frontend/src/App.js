@@ -19,6 +19,9 @@ import QCSupervisor from "./pages/QCSupervisor.jsx";
 import MaintenanceSupervisor from "./pages/MaintenanceSupervisor.jsx";
 import MaintenanceHof from "./pages/MaintenanceHof.jsx";
 import MaintenanceHod from "./pages/MaintenanceHod.jsx";
+import JigFixtureHof from "./pages/jigFixtureHof.jsx";
+import JigFixtureSupervisor from "./pages/jigFixtureSupervisor.jsx";
+import JigFixtureIssueIntimation from "./pages/jig_fixture_intimation_report.jsx";
 
 function App() {
   return (
@@ -48,7 +51,9 @@ function App() {
                   "qcsupervisor",
                   "maintenancesupervisor",
                   "maintenancehof",
-                  "maintenancehod"
+                  "maintenancehod",
+                  "jighof",
+                  "jigsupervisor"
                 ]}
               >
                 <MachineShopDashboard />
@@ -262,6 +267,39 @@ function App() {
                 <BreakdownIntimationServiceReport />
               </ProtectedRoute>
             }
+          />
+
+          
+          <Route 
+            path="/jigsupervisor/:shopId" 
+            element={
+              <ProtectedRoute allowedRoles={["jigsupervisor"]}>
+                <JigFixtureSupervisor />
+              </ProtectedRoute>}
+          />
+
+
+          <Route 
+            path="/jighof/:shopId" 
+            element={
+              <ProtectedRoute allowedRoles={["jighof"]}>
+                <JigFixtureHof />
+              </ProtectedRoute>} 
+          />
+          <Route 
+            path="/jigsupervisor/:shopId/jig-fixture-report/:reportId" 
+            element={
+              <ProtectedRoute allowedRoles={["jigsupervisor"]}>
+                <JigFixtureIssueIntimation />
+              </ProtectedRoute>} 
+          />
+
+          <Route 
+            path="/jighof/:shopId/jig-fixture-report/:reportId" 
+            element={
+              <ProtectedRoute allowedRoles={["jighof"]}>
+                <JigFixtureIssueIntimation />
+              </ProtectedRoute>} 
           />
 
           <Route

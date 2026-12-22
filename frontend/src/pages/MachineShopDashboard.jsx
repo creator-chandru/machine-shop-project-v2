@@ -26,6 +26,8 @@ const MachineShopDashboard = () => {
     maintenancesupervisor: "/maintenancesupervisor",
     maintenancehof: "/maintenancehof",
     maintenancehod: "/maintenancehod",
+    jighof: "/jighof",
+    jigsupervisor: "/jigsupervisor",
   };
 
   const machineShops = [

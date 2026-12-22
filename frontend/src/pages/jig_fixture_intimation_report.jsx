@@ -103,7 +103,7 @@ const Toast = ({ message, type, onClose }) => {
 // MAIN COMPONENT
 // ============================================================
 export default function JigFixtureIssueIntimation() {
-    const { shopId } = useParams();
+    const { shopId, reportId } = useParams();
     const navigate = useNavigate();
     const { lineSet } = useLineSet();
 
@@ -233,6 +233,7 @@ export default function JigFixtureIssueIntimation() {
     // SYNC LINE SET
     // ========================================================
     useEffect(() => {
+        if (reportId) return;
         if (!lineSet) return;
         setForm(prev => ({
             ...prev,
@@ -244,6 +245,7 @@ export default function JigFixtureIssueIntimation() {
     // FETCH EXISTING RECORD FOR SELECTED DATE (PREVIOUS DAYS)
     // ========================================================
     useEffect(() => {
+        if (reportId) return;
         const lineCode = lineSet?.lineCode || form.departmentSection;
         if (!form.reportDate || !lineCode) return;
 
@@ -274,6 +276,32 @@ export default function JigFixtureIssueIntimation() {
         };
         fetchExistingRecord();
     }, [form.reportDate, lineSet?.lineCode, shopId]);
+
+    useEffect(() => {
+        if (!reportId) return;
+        (async () => {
+            try {
+                const res = await fetch(
+                    `${process.env.REACT_APP_API_URL}/api/jig-fixture-issue/admin/records?shopId=${shopId}&slNo=${reportId}`,
+                    { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+                );
+                if (!res.ok) throw new Error();
+                const [r] = await res.json();
+                if (!r) throw new Error();
+                const header = Object.fromEntries(
+                    Object.keys(initialForm).map(k => [k, r[k] || ''])
+                );
+                setForm({ ...header, lineCode: r.lineCode });
+                if (r.stockCards.length) {
+                    setStockCards(r.stockCards.map((c, i) => ({ ...c, id: i + 1 })));
+                }
+                if (r.checklist.length) setChecklist(r.checklist);
+                setSignatures({ "Shift Incharge": r.shiftInchargeSignature });
+            } catch {
+                triggerToast('Failed to load the report.', 'error');
+            }
+        })();
+    }, [reportId, shopId]);
 
     // ========================================================
     // PDF DOWNLOAD HANDLER (WITH AUTH TOKEN)
@@ -455,14 +483,22 @@ export default function JigFixtureIssueIntimation() {
         try {
             const token = localStorage.getItem('token');
             const res = await fetch(
-                `${process.env.REACT_APP_API_URL}/api/jig-fixture-issue`,
+                `${process.env.REACT_APP_API_URL}/api/jig-fixture-issue${reportId ? '/admin/update' : ''}`,
                 {
-                    method: 'POST',
+                    method: reportId ? 'PUT' : 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         Authorization: `Bearer ${token}`
                     },
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify(reportId
+                        ? {
+                            ...form,
+                            id: Number(reportId),
+                            stockCards,
+                            checklist,
+                            shiftInchargeSignature: signatures["Shift Incharge"]
+                        }
+                        : payload)
                 }
             );
 
@@ -475,7 +511,8 @@ export default function JigFixtureIssueIntimation() {
             triggerToast('Data saved successfully.', 'success');
 
             await new Promise(resolve => setTimeout(resolve, 2000));
-            navigate(`/operator/${shopId}`);
+            if (reportId) navigate(-1);
+            else navigate(`/operator/${shopId}`);
         } catch (err) {
             console.error('Save error:', err);
             triggerToast(err.message || 'Failed to save form.', 'error');

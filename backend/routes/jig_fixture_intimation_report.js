@@ -7,7 +7,10 @@ const {
     getJigFixtureRecord,
     generateJigFixtureReport,
     getAdminJigFixtureRecords,
-    updateAdminJigFixtureRecord
+    updateAdminJigFixtureRecord,
+    allowRoles,
+    getPendingJigFixture,
+    getJigFixtureMonitor
 } = require('../controllers/jig_fixture_issue_intimation');
 
 // Get line / machine details
@@ -23,5 +26,8 @@ router.put('/admin/update', updateAdminJigFixtureRecord);
 
 // Save form
 router.post('/', saveJigFixtureIssue);
+
+router.get('/supervisor/pending', allowRoles('jigsupervisor'), getPendingJigFixture);
+router.get('/hof/monitor', allowRoles('jighof'), getJigFixtureMonitor);
 
 module.exports = router;
